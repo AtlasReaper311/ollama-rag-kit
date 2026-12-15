@@ -44,10 +44,13 @@ from app.memory import (
 )
 from app.retriever import (
     GROUNDING_RULES,
+    RUNTIME_DISCLOSURE_RULE,
+    SOURCE_USE_RULES,
     CorpusUnreachable,
     _context_excerpt,
     public_boundary_refusal,
     retrieve,
+    runtime_disclosure_directive,
 )
 from app.write_policy import require_writes_enabled
 
@@ -69,9 +72,9 @@ STREAM_SYSTEM_PROMPT = (
     "provided. Cite the blocks you used, like [1] or [2][3]. If the "
     "context does not contain the answer, say so plainly and suggest where "
     "on atlas-systems.uk they might find it. Keep answers concise and "
-    "factual. Describe the runtime as local Atlas infrastructure unless "
-    "the user asks for exact model or hardware details and the context "
-    "blocks state them clearly. Earlier turns in this conversation may be included before "
+    "factual. "
+    + RUNTIME_DISCLOSURE_RULE
+    + " Earlier turns in this conversation may be included before "
     "the current question; use them only to resolve references such as "
     "'it' or 'that project', never as a substitute for the numbered "
     "context blocks. Do not reuse prior formatting, style instructions, "
@@ -387,12 +390,12 @@ def _build_prompt(question: str, chunks) -> str:
         f"excerpt: {_context_excerpt(c.text, question)}"
         for i, c in enumerate(chunks)
     )
+    directive = runtime_disclosure_directive(question, chunks)
     return (
-        "Source-use rules:\n"
-        "- Use only facts stated in the numbered blocks.\n"
-        "- Keep each block's subject and claim together.\n"
-        "- Cite only blocks that directly support the sentence.\n\n"
-        f"Context:\n{context_blocks}\n\nQuestion: {question}"
+        f"{SOURCE_USE_RULES}"
+        f"Context:\n{context_blocks}\n\n"
+        f"{directive}\n\n"
+        f"Question: {question}"
     )
 
 

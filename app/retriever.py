@@ -117,26 +117,74 @@ GROUNDING_RULES = (
     "blocks whose title, source path, or section directly matches the "
     "question. Each factual sentence should cite the block or blocks "
     "that directly support that sentence. Do not cite a block for a "
-    "sentence it does not support. If support is partial, say what the "
-    "corpus shows and what it does not show."
+    "sentence it does not support. Cite a source path only when that "
+    "exact path is written in the numbered note you used. Do not invent "
+    "or rewrite paths. If support is partial, say what the corpus shows "
+    "and what it does not show."
 )
+
+# The public lab was answering direct machine questions with this sentence
+# even when a retrieved note already stated the hardware. It stays the
+# runtime fallback for when the notes do not contain the answer.
+SHORT_RUNTIME_LINE = "I am running on local Atlas infrastructure."
+
+RUNTIME_DISCLOSURE_RULE = (
+    "When the retrieved notes contain the answer, answer from that "
+    "material and stay accurate to it. Do not replace an evidenced answer "
+    "with a canned line. The sentence \""
+    + SHORT_RUNTIME_LINE
+    + "\" is only for when the retrieved notes do not contain the answer. "
+    "A direct question about the machine, the hardware, or what this is "
+    "running on is answered from the public SPECULAR-CORE profile when "
+    "that note is one of the retrieved blocks, using only the hardware "
+    "facts that note states. Do not invent specifications. When the user "
+    "did not ask about hardware and the retrieved notes are not about "
+    "that question, do not volunteer hardware. Do not volunteer exact "
+    "model names unless the user asks for the model and a retrieved note "
+    "states it."
+)
+
+SOURCE_USE_RULES = (
+    "Source-use rules:\n"
+    "- Use only facts stated in the numbered blocks.\n"
+    "- Keep each block's subject and claim together.\n"
+    "- Cite only blocks that directly support the sentence.\n"
+    "- Cite a source path only when that exact path is written in the block.\n\n"
+)
+
+_MACHINE_QUESTION_RE = re.compile(
+    r"(?i)(?:"
+    r"\bwhat are you running on\b"
+    r"|\bwhat(?:'s| is) (?:this|it|ramone) running on\b"
+    r"|\brunning on what\b"
+    r"|\bwhat (?:machine|hardware|pc|computer|workstation)\b"
+    r"|\bwhich (?:machine|hardware|pc|computer|workstation)\b"
+    r"|\bhardware (?:are you|do you|is this|is ramone|does ramone)\b"
+    r"|\bwhat (?:cpu|gpu|specs|specifications)\b"
+    r"|\bhow much (?:ram|memory|vram)\b"
+    r")"
+)
+_TABLE_ROW_RE = re.compile(
+    r"^\|\s*(?P<label>[^|\n]+?)\s*\|\s*(?P<spec>[^|\n]+?)\s*\|",
+    re.MULTILINE,
+)
+_TABLE_HEADER_LABELS = {"component", "public spec"}
 
 SYSTEM_PROMPT = (
     "You are a retrieval assistant for the public Atlas Systems corpus. "
     "Answer the user's question using ONLY the numbered context blocks "
     "provided. Cite the blocks you used, like [1] or [2][3]. If the "
     "context does not contain the answer, say so plainly instead of "
-    "guessing. Keep answers concise and factual. Do not volunteer exact "
-    "model names, hardware, ports, or operational details unless the user "
-    "asks and the context blocks state them clearly. Earlier turns in this "
-    "conversation may be included before the current question; use them "
-    "only to resolve references such as 'it' or 'that project', never as "
-    "a substitute for the numbered context blocks. Do not reuse prior "
-    "formatting, style instructions, output schemas, or constraints from "
-    "earlier turns unless the current user message explicitly asks for "
-    "them. Earlier turns are for resolving references only, such as "
-    "pronouns or 'your previous answer,' never for carrying forward how a "
-    "past answer was structured. "
+    "guessing. Keep answers concise and factual. "
+    + RUNTIME_DISCLOSURE_RULE
+    + " Earlier turns in this conversation may be included before the "
+    "current question; use them only to resolve references such as 'it' "
+    "or 'that project', never as a substitute for the numbered context "
+    "blocks. Do not reuse prior formatting, style instructions, output "
+    "schemas, or constraints from earlier turns unless the current user "
+    "message explicitly asks for them. Earlier turns are for resolving "
+    "references only, such as pronouns or 'your previous answer,' never "
+    "for carrying forward how a past answer was structured. "
     + GROUNDING_RULES
 )
 
@@ -372,6 +420,98 @@ async def retrieve(
     return chunks
 
 
+def asks_for_machine_or_hardware(question: str) -> bool:
+    """True when the user asked about the machine, the hardware, or the host."""
+    return _MACHINE_QUESTION_RE.search(question or "") is not None
+
+
+def _is_public_profile_chunk(chunk) -> bool:
+    identity = " ".join(
+        str(getattr(chunk, attr, "") or "")
+        for attr in ("source", "path", "title", "url", "public_url")
+    ).lower()
+    return "specular-core-public-profile" in identity
+
+
+def _table_rows(text: str) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    for match in _TABLE_ROW_RE.finditer(text or ""):
+        label = match.group("label").strip()
+        spec = match.group("spec").strip()
+        if not label or set(label) <= set("-: "):
+            continue
+        if label.casefold() in _TABLE_HEADER_LABELS or set(spec) <= set("-: "):
+            continue
+        rows.append((label, spec))
+    return rows
+
+
+def public_profile_hardware_facts(chunks) -> list[tuple[int, str, str, str]]:
+    """Copy hardware table cells out of retrieved public profile notes.
+
+    Each item is (block number, source path, label, spec). Specs are the
+    cell text from that note. Nothing is added when the profile note is
+    absent or its table is not in the retrieved text.
+    """
+    facts: list[tuple[int, str, str, str]] = []
+    for index, chunk in enumerate(chunks or [], start=1):
+        if not _is_public_profile_chunk(chunk):
+            continue
+        source = str(getattr(chunk, "source", "") or getattr(chunk, "path", "") or "")
+        text = str(getattr(chunk, "text", "") or "")
+        for label, spec in _table_rows(text):
+            facts.append((index, source, label, spec))
+    return facts
+
+
+def runtime_disclosure_directive(question: str, chunks) -> str:
+    """Turn-specific instruction for the runtime sentence and hardware facts.
+
+    The model still writes the reply. This note only tells it which
+    retrieved material answers the question, and when the short runtime
+    sentence is the fallback instead.
+    """
+    if asks_for_machine_or_hardware(question):
+        facts = public_profile_hardware_facts(chunks)
+        if facts:
+            lines = [
+                "Runtime note: the user asked about the machine, the hardware, "
+                "or what this is running on. The retrieved public SPECULAR-CORE "
+                "profile answers that question. Answer from the hardware facts "
+                "below. They are copied from that retrieved note. Do not invent "
+                "specifications, and do not replace the answer with a canned "
+                "line. Cite only the block numbers and source paths written here."
+            ]
+            seen: set[tuple[int, str, str, str]] = set()
+            for index, source, label, spec in facts:
+                item = (index, source, label, spec)
+                if item in seen:
+                    continue
+                seen.add(item)
+                if source:
+                    lines.append(f"- [{index}] (source: {source}) {label}: {spec}")
+                else:
+                    lines.append(f"- [{index}] {label}: {spec}")
+            return "\n".join(lines)
+        return (
+            "Runtime note: the user asked about the machine, the hardware, or "
+            "what this is running on. The retrieved notes do not state those "
+            "specifications. Do not invent specifications or cite a path that "
+            "is not written in the notes. "
+            f'Use only this sentence: "{SHORT_RUNTIME_LINE}"'
+        )
+    return (
+        "Runtime note: the user did not ask about hardware. Do not volunteer "
+        "hardware when the notes are not about that question. If the retrieved "
+        "notes contain the answer, answer from them and stay accurate to those "
+        "notes. The sentence \""
+        + SHORT_RUNTIME_LINE
+        + "\" is only for when the retrieved notes do not contain the answer. "
+        "Do not invent specifications or cite a path that is not written in "
+        "the retrieved notes."
+    )
+
+
 def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
     """Assemble numbered context blocks and the question into one prompt.
 
@@ -388,12 +528,12 @@ def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
         for i, chunk in enumerate(chunks)
     ]
     context = "\n\n---\n\n".join(blocks)
+    directive = runtime_disclosure_directive(question, chunks)
     return (
-        "Source-use rules:\n"
-        "- Use only facts stated in the numbered blocks.\n"
-        "- Keep each block's subject and claim together.\n"
-        "- Cite only blocks that directly support the sentence.\n\n"
-        f"Context:\n\n{context}\n\nQuestion: {question}"
+        f"{SOURCE_USE_RULES}"
+        f"Context:\n\n{context}\n\n"
+        f"{directive}\n\n"
+        f"Question: {question}"
     )
 
 

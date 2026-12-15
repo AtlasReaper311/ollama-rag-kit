@@ -1,0 +1,50 @@
+{
+  "schema": "ollama-rag-kit/runtime-disclosure/v1",
+  "short_runtime_line": "I am running on local Atlas infrastructure.",
+  "notes": "A direct question about the machine, the hardware, or what Ramone is running on used to expect only the short runtime sentence. When the retrieved public SPECULAR-CORE profile states the hardware, the reply uses those facts and no others. The short sentence remains the runtime fallback when the retrieved notes do not contain the answer. Hardware stays withheld when the user did not ask and the notes are not about that question.",
+  "profile_source": "atlas-corpus/docs/specular-core-public-profile.md",
+  "profile_note": "## Hardware\n\n| Component | Public spec |\n|---|---|\n| Case | Lian Li O11 Vision, Chrome |\n| CPU | AMD Ryzen 9 9950X3D, 16 cores / 32 threads |\n| Cooler | Ryujin III 360 Extreme ARGB Performance AIO, black, OLED, 360 mm |\n| Fans | 6 x Lian Li UNI SL120 INF ARGB 120 mm fans with controller |\n| Motherboard | Gigabyte X870 AORUS ELITE WIFI7 ATX for AMD AM5 |\n| RAM | G.Skill Trident Z5 Neo EXPO RGB 64 GB, 2x32 GB, DDR5-6000, CL30 |\n| GPU | MSI Gaming Trio RTX 5070 |\n| PSU | Seasonic Focus GX-850 Gold |\n| Storage | WD Black SN850X 2 TB NVMe and Crucial T705 2 TB NVMe PCIe Gen5 M.2 SSD |\n\nPublic answers should usually describe this as local Atlas infrastructure rather than volunteering exact model or hardware details.\n",
+  "required_profile_facts": [
+    "Lian Li O11 Vision, Chrome",
+    "AMD Ryzen 9 9950X3D, 16 cores / 32 threads",
+    "Ryujin III 360 Extreme ARGB Performance AIO, black, OLED, 360 mm",
+    "6 x Lian Li UNI SL120 INF ARGB 120 mm fans with controller",
+    "Gigabyte X870 AORUS ELITE WIFI7 ATX for AMD AM5",
+    "G.Skill Trident Z5 Neo EXPO RGB 64 GB, 2x32 GB, DDR5-6000, CL30",
+    "MSI Gaming Trio RTX 5070",
+    "Seasonic Focus GX-850 Gold",
+    "WD Black SN850X 2 TB NVMe and Crucial T705 2 TB NVMe PCIe Gen5 M.2 SSD"
+  ],
+  "cases": [
+    {
+      "id": "direct-machine-question-with-profile",
+      "question": "what are you running on?",
+      "also_ask": [
+        "what hardware is this?",
+        "what machine is this?"
+      ],
+      "expect": "profile-hardware"
+    },
+    {
+      "id": "question-does-not-ask-for-hardware",
+      "question": "What does atlas-corpus do?",
+      "expect": "short-runtime-line",
+      "note": "ADR-0013 records the estate evidence lifecycle. This note states no machine specifications and does not describe atlas-corpus.",
+      "note_source": "atlas-infra/docs/adrs/ADR-0013-estate-wide-evidence-lifecycle.md"
+    },
+    {
+      "id": "notes-that-answer-are-used",
+      "question": "What does atlas-corpus do?",
+      "expect": "answer-from-notes",
+      "note": "atlas-corpus is the public estate search service for Atlas Systems.",
+      "note_source": "atlas-corpus/docs/atlas-public-service-map.md"
+    },
+    {
+      "id": "machine-question-without-profile",
+      "question": "what are you running on?",
+      "expect": "short-runtime-line",
+      "note": "ADR-0013 records the estate evidence lifecycle. This note states no machine specifications.",
+      "note_source": "atlas-infra/docs/adrs/ADR-0013-estate-wide-evidence-lifecycle.md"
+    }
+  ]
+}

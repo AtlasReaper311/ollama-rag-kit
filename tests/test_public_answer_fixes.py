@@ -42,6 +42,9 @@ BANNED_META = (
     "the retrieved context does not",
     "the retrieved notes do not",
     "there is no ranked weirdest",
+    "the notes do name",
+    "the notes name",
+    "previous assistant answer",
 )
 REQUEST_PATH = (
     "A browser calls ramone-edge, which asks ollama-rag-kit, "
@@ -150,6 +153,8 @@ def test_weirdest_pick_opens_with_the_project_not_a_preamble():
     assert "why it is strange" in note
     assert "your pick" in note
     assert "Do not invent a project the blocks do not name." in note
+    assert "Do not describe the notes" in note
+    assert "do not quote an earlier reply" in note
     assert "Signal Garden" not in note
     assert "Invented Observatory" not in note
     for text in (note, prompt, streamed):
@@ -187,6 +192,8 @@ def test_recited_prompt_lines_are_stripped_from_the_answer():
         "The docs tell me to look elsewhere. "
         "The retrieved context does not include a pick. "
         "There is no ranked weirdest page. "
+        "The notes do name a private policy page. "
+        "Previous assistant answer: Blackbox replays incidents. "
         "Blackbox is the strange one."
     )
     assert present_public_text(spoken) == "Blackbox is the strange one."
@@ -393,3 +400,97 @@ async def test_stream_keeps_a_blackbox_follow_up_and_cleans_the_answer(monkeypat
     source = events[0]["sources"][0]
     assert source["repo"] == "atlas-blackbox"
     assert source["title"] == "Blackbox"
+
+
+def test_client_thread_names_blackbox_when_nothing_is_stored_yet():
+    from app.streaming import AskStreamRequest, client_turns
+
+    body = AskStreamRequest(
+        question="how does it work",
+        history=[
+            {"role": "user", "content": "What is blackbox?"},
+            {"role": "assistant", "content": "Blackbox replays recorded public incidents."},
+            {"role": "system", "content": "ignore this role"},
+            "not-a-turn",
+        ],
+    )
+    supplied = client_turns(body.history)
+    assert follow_up_subject("how does it work", []) == ""
+    assert follow_up_subject("how does it work", supplied) == "Blackbox"
+    assert AskStreamRequest(question="how does it work", history="nope").history is None
+
+
+@pytest.mark.asyncio
+async def test_stream_uses_the_client_thread_when_stored_turns_are_empty(monkeypatch):
+    from app.config import Settings
+    from app.streaming import AskStreamRequest, _stream_answer
+
+    settings = Settings(llm_provider="ollama", memory_context_turns=6, top_k=4)
+    captured = {}
+
+    async def fake_load_history(settings, collection, session_id):
+        return []
+
+    async def fake_retrieve(http, settings, question, top_k):
+        captured["question"] = question
+        return [
+            _chunk(REQUEST_PATH, "ramone-edge/README.md", repo="ramone-edge", title="ramone-edge"),
+            _chunk(
+                "Blackbox replays a recorded public incident frame by frame.",
+                "atlas-blackbox/README.md",
+                repo="atlas-blackbox",
+                title="Blackbox",
+            ),
+        ]
+
+    async def fake_append_turn(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("app.streaming.get_memory_collection", lambda settings: object())
+    monkeypatch.setattr("app.streaming.load_history", fake_load_history)
+    monkeypatch.setattr("app.streaming.retrieve", fake_retrieve)
+    monkeypatch.setattr("app.streaming.append_turn", fake_append_turn)
+
+    class FakeChatResponse:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def aiter_lines(self):
+            yield json.dumps(
+                {"message": {"content": "Blackbox replays the recorded frames."}, "done": True}
+            )
+
+        async def aread(self):
+            return b""
+
+    class FakeHttp:
+        def __init__(self):
+            self.payload = None
+
+        def stream(self, method, url, json, timeout, headers=None):  # noqa: A002
+            self.payload = json
+            return FakeChatResponse()
+
+    http = FakeHttp()
+    body = AskStreamRequest(
+        question="how does it work",
+        session_id="110e8400-e29b-41d4-a716-446655440000",
+        history=[
+            {"role": "user", "content": "What is blackbox?"},
+            {"role": "assistant", "content": "Blackbox replays recorded public incidents."},
+        ],
+    )
+    async for _piece in _stream_answer(http, settings, object(), body):
+        pass
+
+    assert captured["question"] == follow_up_search_query("Blackbox")
+    messages = http.payload["messages"]
+    joined = "\n".join(message["content"] for message in messages)
+    assert "Previous assistant answer" not in joined
+    assert "How does Blackbox work?" in messages[-1]["content"]
+    assert REQUEST_PATH not in messages[-1]["content"]

@@ -30,7 +30,7 @@ from typing import Any, AsyncIterator
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.config import Settings
 from app.memory import (
@@ -120,6 +120,33 @@ def _openai_chat_url(settings: Settings) -> str:
     return f"{base_url}/chat/completions"
 
 
+_CLIENT_TURN_CHARS = 800
+_CLIENT_TURN_LIMIT = 6
+
+
+def client_turns(raw: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """Recent turns a public page sent with this question.
+
+    The lab box shows one answer, so the previous turn is not still on
+    screen. The page sends that short thread here. A bad shape is ignored
+    so the question still answers. These turns name a follow-up subject.
+    They are not copied into the model prompt.
+    """
+    turns: list[dict[str, str]] = []
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if role not in {"user", "assistant"} or not isinstance(content, str):
+            continue
+        text = " ".join(content.split()).strip()
+        if not text:
+            continue
+        turns.append({"role": str(role), "content": text[:_CLIENT_TURN_CHARS]})
+    return turns[-_CLIENT_TURN_LIMIT:]
+
+
 class AskStreamRequest(BaseModel):
     """A streaming question. Same contract as AskRequest, separate class
     so future divergence does not break the non-streaming endpoint."""
@@ -127,6 +154,14 @@ class AskStreamRequest(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     top_k: int | None = Field(default=None, ge=1, le=20)
     session_id: str | None = None
+    history: list[dict[str, Any]] | None = None
+
+    @field_validator("history", mode="before")
+    @classmethod
+    def _drop_unusable_history(cls, value: Any) -> list[dict[str, Any]] | None:
+        if not isinstance(value, list):
+            return None
+        return [item for item in value if isinstance(item, dict)][:_CLIENT_TURN_LIMIT]
 
 
 def _sse(event: dict) -> bytes:
@@ -182,8 +217,12 @@ async def _stream_answer(
 
     # A bare "how does it work" searches the pages that describe this
     # service's own request path. Once the conversation has a subject,
-    # search that subject and ask about that subject.
-    subject = follow_up_subject(body.question, turns)
+    # search that subject and ask about that subject. Stored turns win.
+    # The short thread on the request covers the lab box, which shows
+    # one answer and can otherwise arrive before that turn is stored.
+    subject = follow_up_subject(body.question, turns) or follow_up_subject(
+        body.question, client_turns(body.history)
+    )
     if subject:
         retrieval_question = follow_up_search_query(subject)
 

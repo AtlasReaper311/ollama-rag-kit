@@ -157,21 +157,22 @@ def turns_to_messages(turns: list[Turn]) -> list[dict[str, str]]:
         return []
 
     lines = [
-        "Reference-only previous assistant answers follow.",
+        "Reference-only earlier replies follow.",
         "Use them only to resolve references in the current user message, "
-        "such as pronouns or 'your previous answer.'",
+        "such as pronouns or what the last reply was about.",
         "Resolve pronouns like 'it', 'they', or 'them' to the named subject "
-        "or subjects from the latest relevant previous assistant answer before "
+        "or subjects from the latest relevant earlier reply before "
         "deciding whether the numbered context blocks answer the question.",
-        "If the previous assistant answer named a project, system, component, "
+        "If an earlier reply named a project, system, component, "
         "or document and the current question refers to it indirectly, treat "
         "that named item as the current question's subject.",
         "Do not copy their formatting, style, output schemas, or labels "
         "unless the current user message explicitly asks for that format.",
+        "Do not quote this note.",
         "",
     ]
     for turn in assistant_turns:
-        lines.append(f"Previous assistant answer: {turn.content}")
+        lines.append(f"- {turn.content}")
 
     return [{"role": "system", "content": "\n".join(lines)}]
 
@@ -227,7 +228,7 @@ def turns_to_prompt_question(question: str, turns: list[Turn]) -> str:
         return question
 
     lines = [
-        "Reference-only previous assistant answers for resolving the current "
+        "Reference-only earlier replies for resolving the current "
         "question's pronouns or indirect references:",
     ]
     for turn in assistant_turns:

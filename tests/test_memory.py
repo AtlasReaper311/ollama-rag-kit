@@ -219,8 +219,9 @@ def test_turns_to_messages_shape():
     messages = memory.turns_to_messages(turns)
     assert len(messages) == 1
     assert messages[0]["role"] == "system"
-    assert "Reference-only previous assistant answers" in messages[0]["content"]
-    assert "Previous assistant answer: hi" in messages[0]["content"]
+    assert "Reference-only earlier replies" in messages[0]["content"]
+    assert "\n- hi" in messages[0]["content"]
+    assert "Previous assistant answer" not in messages[0]["content"]
     assert "use bullets" not in messages[0]["content"]
 
 

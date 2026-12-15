@@ -1,9 +1,10 @@
 """Public Ramone answer fixes shared by the lab and the full page.
 
-A short follow-up stays on the previous subject. The weirdest-thing
-question is one pick from the retrieved notes, not a ranking. Public
-answer text does not show raw emphasis marks, and ADR-0013 is not
-cited as docs/acrs.
+A short follow-up stays on the previous subject by searching that
+subject, not the bare question. The weirdest-thing question is one
+pick from the retrieved blocks, opened in his own voice. Public answer
+text does not show raw emphasis marks, a recited prompt line, or the
+docs/acrs spelling of ADR-0013.
 """
 
 from __future__ import annotations
@@ -17,18 +18,35 @@ from app.memory import Turn
 from app.retriever import (
     CANONICAL_ADR_0013_PATH,
     CANONICAL_ADR_0013_SOURCE,
+    FOLLOW_UP_NOTE,
     FOLLOW_UP_RULE,
     SYSTEM_PROMPT,
     WEIRDEST_NOTE,
     PublicAnswerFilter,
     RetrievedChunk,
     build_prompt,
+    chunks_for_subject,
+    follow_up_asked_question,
+    follow_up_search_query,
+    follow_up_subject,
+    present_public_text,
     public_source_event,
 )
 from app.streaming import STREAM_SYSTEM_PROMPT, _build_prompt
 
 BAD_ADR_PATH = "docs/acrs/ADR-0013-estate-wide-evidence-lifecycle.md"
 BAD_ADR_SOURCE = f"atlas-infra/{BAD_ADR_PATH}"
+BANNED_META = (
+    "the notes say",
+    "the docs tell me",
+    "the retrieved context does not",
+    "the retrieved notes do not",
+    "there is no ranked weirdest",
+)
+REQUEST_PATH = (
+    "A browser calls ramone-edge, which asks ollama-rag-kit, "
+    "which searches atlas-corpus."
+)
 
 
 def _chunk(text: str, source: str, **kwargs) -> RetrievedChunk:
@@ -44,14 +62,22 @@ def _chunk(text: str, source: str, **kwargs) -> RetrievedChunk:
     )
 
 
+def _assert_no_meta_lines(text: str) -> None:
+    lowered = text.casefold()
+    for phrase in BANNED_META:
+        assert phrase not in lowered
+    assert "how ramone is wired" not in lowered
+
+
 def test_short_follow_up_instruction_stays_on_the_previous_subject():
     for prompt in (SYSTEM_PROMPT, STREAM_SYSTEM_PROMPT):
         assert FOLLOW_UP_RULE in prompt
         assert "previous subject" in prompt
-        assert "how does it work" in prompt
-        assert "Do not switch a short follow-up to how Ramone is wired." in prompt
+        assert "warm" in prompt.casefold()
+        assert "playful" in prompt.casefold()
         assert "blackbox" not in prompt.lower()
         assert "for example" not in prompt.lower()
+        _assert_no_meta_lines(prompt)
 
 
 def test_how_does_it_work_prompt_keeps_the_previous_subject():
@@ -67,17 +93,52 @@ def test_how_does_it_work_prompt_keeps_the_previous_subject():
     streamed = _build_prompt(question, chunks)
 
     for text in (prompt, streamed):
-        assert "Follow-up note:" in text
-        assert "Stay on the previous subject" in text
-        assert "Do not switch to how Ramone is wired." in text
+        assert FOLLOW_UP_NOTE in text
+        assert "previous subject" in text
         assert "Blackbox replays recorded public incidents." in text
         question_line = text.split("Question:", 1)[1]
         assert "how does it work" in question_line.lower()
-        assert "how Ramone is wired" not in question_line
-    assert "Weirdest note:" not in prompt
+        _assert_no_meta_lines(text)
+    assert "Open with that project" not in prompt
 
 
-def test_weirdest_question_is_a_pick_from_the_notes():
+def test_blackbox_follow_up_searches_blackbox_not_the_request_path():
+    turns = [
+        Turn(role="user", content="What is blackbox?", turn_index=0, created_at=0.0),
+        Turn(
+            role="assistant",
+            content="Blackbox replays recorded public incidents.",
+            turn_index=1,
+            created_at=0.0,
+        ),
+    ]
+    subject = follow_up_subject("how does it work", turns)
+    query = follow_up_search_query(subject)
+    path = _chunk(REQUEST_PATH, "ramone-edge/README.md", title="ramone-edge")
+    blackbox = _chunk(
+        "Blackbox replays a recorded public incident frame by frame.",
+        "atlas-blackbox/README.md",
+        title="Blackbox",
+    )
+
+    assert subject == "Blackbox"
+    assert "blackbox" in query.casefold()
+    assert "how does it work" not in query.casefold()
+    assert chunks_for_subject(subject, [path, blackbox]) == [blackbox]
+    assert chunks_for_subject(subject, [path]) == []
+
+    asked = follow_up_asked_question(subject, has_subject_material=True)
+    prompt = build_prompt(asked, [blackbox])
+    streamed = _build_prompt(asked, [blackbox])
+    for text in (asked, prompt, streamed):
+        assert "How does Blackbox work?" in text
+        assert "ramone-edge" not in text.casefold()
+        assert "ollama-rag-kit" not in text.casefold()
+        _assert_no_meta_lines(text)
+    assert follow_up_subject("how does it work", []) == ""
+
+
+def test_weirdest_pick_opens_with_the_project_not_a_preamble():
     question = "What's the weirdest thing in your docs?"
     published = "Signal Garden is a published browser project."
     chunks = [_chunk(published, "atlas-systems/writing/signal-garden-browser-dsp/index.html")]
@@ -85,16 +146,19 @@ def test_weirdest_question_is_a_pick_from_the_notes():
     prompt = build_prompt(question, chunks)
     streamed = _build_prompt(question, chunks)
 
-    assert "there is no ranked weirdest page" in note
-    assert "Ramone's pick, not a ranking" in note
-    assert "Do not invent a project that is not in the notes." in note
+    assert "Open with that project" in note
+    assert "why it is strange" in note
+    assert "your pick" in note
+    assert "Do not invent a project the blocks do not name." in note
     assert "Signal Garden" not in note
     assert "Invented Observatory" not in note
+    for text in (note, prompt, streamed):
+        _assert_no_meta_lines(text)
     for text in (prompt, streamed):
         assert note in text
         assert published in text
         assert "Invented Observatory" not in text
-        assert "Follow-up note:" not in text
+        assert FOLLOW_UP_NOTE not in text
 
 
 def test_short_follow_up_is_an_exact_opening_line():
@@ -115,6 +179,28 @@ def test_unrelated_question_does_not_ask_for_a_weirdest_pick():
     )
     assert "Weirdest note:" not in prompt
     assert "Follow-up note:" not in prompt
+
+
+def test_recited_prompt_lines_are_stripped_from_the_answer():
+    spoken = (
+        "The notes say there is nothing ranked. "
+        "The docs tell me to look elsewhere. "
+        "The retrieved context does not include a pick. "
+        "There is no ranked weirdest page. "
+        "Blackbox is the strange one."
+    )
+    assert present_public_text(spoken) == "Blackbox is the strange one."
+
+    answer_filter = PublicAnswerFilter()
+    assert answer_filter.push("The notes say ") == ""
+    assert answer_filter.push("hello. Blackbox is the strange one.") == (
+        "Blackbox is the strange one."
+    )
+    assert answer_filter.finish() == ""
+
+    split = PublicAnswerFilter()
+    assert split.push("There is no ranked weirdest page. ") == ""
+    assert split.finish() == ""
 
 
 def test_emphasis_marks_are_stripped_from_the_answer_stream():
@@ -197,26 +283,35 @@ async def test_stream_keeps_a_blackbox_follow_up_and_cleans_the_answer(monkeypat
     memory_collection = object()
 
     async def fake_load_history(settings, collection, session_id):
-        return [
-            Turn(
-                role="assistant",
-                content="Blackbox replays recorded public incidents.",
-                turn_index=1,
-                created_at=0.0,
-            )
-        ]
+        return history
+
+    captured = {}
 
     async def fake_retrieve(http, settings, question, top_k):
+        captured["question"] = question
         return [
             SimpleNamespace(
-                source=BAD_ADR_SOURCE,
+                source="ramone-edge/README.md",
                 chunk_index=0,
-                text="ADR-0013 is **accepted**. The CPU line is **64 GB**.",
-                repo="atlas-infra",
-                path="docs/acrs",
-                title="docs/acrs",
-                id=f"{BAD_ADR_SOURCE}#0",
-            )
+                text=REQUEST_PATH,
+                repo="ramone-edge",
+                path="README.md",
+                title="ramone-edge",
+                id="ramone-edge/README.md#0",
+                doc_type="readme",
+                heading="",
+            ),
+            SimpleNamespace(
+                source="atlas-blackbox/README.md",
+                chunk_index=1,
+                text="Blackbox replays a recorded public incident frame by frame. See docs/acrs.",
+                repo="atlas-blackbox",
+                path="README.md",
+                title="Blackbox",
+                id="atlas-blackbox/README.md#1",
+                doc_type="readme",
+                heading="Replay",
+            ),
         ]
 
     async def fake_append_turn(*args, **kwargs):
@@ -238,7 +333,12 @@ async def test_stream_keeps_a_blackbox_follow_up_and_cleans_the_answer(monkeypat
 
         async def aiter_lines(self):
             yield json.dumps(
-                {"message": {"content": "Blackbox **records** incidents. See docs/acrs."}, "done": True}
+                {
+                    "message": {
+                        "content": "The notes say nothing useful. Blackbox **replays** the frames. See docs/acrs."
+                    },
+                    "done": True,
+                }
             )
 
         async def aread(self):
@@ -257,23 +357,39 @@ async def test_stream_keeps_a_blackbox_follow_up_and_cleans_the_answer(monkeypat
         question="how does it work",
         session_id="110e8400-e29b-41d4-a716-446655440000",
     )
+    history = [
+        Turn(role="user", content="What is blackbox?", turn_index=0, created_at=0.0),
+        Turn(
+            role="assistant",
+            content="Blackbox replays recorded public incidents.",
+            turn_index=1,
+            created_at=0.0,
+        ),
+    ]
     events = []
     async for chunk in _stream_answer(http, settings, object(), body):
         text = chunk.decode("utf-8").strip()
         if text.startswith("data: "):
             events.append(json.loads(text.removeprefix("data: ")))
 
+    assert captured["question"] == follow_up_search_query("Blackbox")
+    assert "how does it work" not in captured["question"].casefold()
     messages = http.payload["json"]["messages"]
     assert FOLLOW_UP_RULE in messages[0]["content"]
     assert "Blackbox replays recorded public incidents." in messages[1]["content"]
     user = messages[-1]["content"]
-    assert "Stay on the previous subject" in user
-    assert "how Ramone is wired" not in user.split("Question:", 1)[1]
+    assert "How does Blackbox work?" in user
+    assert REQUEST_PATH not in user
+    assert "ramone-edge" not in user.casefold()
+    _assert_no_meta_lines(user)
     rendered = json.dumps(events)
     assert "docs/acrs" not in rendered
+    assert "ramone-edge" not in rendered.casefold()
     assert "**" not in rendered
+    assert "the notes say" not in rendered.casefold()
     answer = "".join(event.get("text", "") for event in events if event["type"] == "token")
-    assert answer == f"Blackbox records incidents. See {CANONICAL_ADR_0013_SOURCE}."
+    assert answer == f"Blackbox replays the frames. See {CANONICAL_ADR_0013_SOURCE}."
+    assert len(events[0]["sources"]) == 1
     source = events[0]["sources"][0]
-    assert source["path"] == CANONICAL_ADR_0013_PATH
-    assert source["title"] == CANONICAL_ADR_0013_SOURCE
+    assert source["repo"] == "atlas-blackbox"
+    assert source["title"] == "Blackbox"

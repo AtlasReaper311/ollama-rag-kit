@@ -124,51 +124,55 @@ GROUNDING_RULES = (
 )
 
 # The public lab was answering direct machine questions with this sentence
-# even when a retrieved note already stated the hardware. It stays the
-# runtime fallback for when the notes do not contain the answer.
+# even when a retrieved block already stated the hardware. It stays the
+# runtime fallback for when the numbered blocks do not cover the question.
 SHORT_RUNTIME_LINE = "I am running on local Atlas infrastructure."
 
 RUNTIME_DISCLOSURE_RULE = (
-    "When the retrieved notes contain the answer, answer from that "
+    "When the numbered blocks cover the question, answer from that "
     "material and stay accurate to it. Do not replace an evidenced answer "
     "with a canned line. The sentence \""
     + SHORT_RUNTIME_LINE
-    + "\" is only for when the retrieved notes do not contain the answer. "
+    + "\" is only the fallback when the numbered blocks do not cover the question. "
     "A direct question about the machine, the hardware, or what this is "
     "running on is answered from the public SPECULAR-CORE profile when "
-    "that note is one of the retrieved blocks, using only the hardware "
-    "facts that note states. Do not invent specifications. When the user "
-    "did not ask about hardware and the retrieved notes are not about "
+    "that block is one of the numbered blocks, using only the hardware "
+    "facts that block states. Do not invent specifications. When the user "
+    "did not ask about hardware and the blocks are not about "
     "that question, do not volunteer hardware. Do not volunteer exact "
-    "model names unless the user asks for the model and a retrieved note "
+    "model names unless the user asks for the model and a block "
     "states it."
 )
 
-# A short follow-up such as "how does it work" was leaving the previous
-# subject and answering how Ramone is wired. The previous subject stays
-# the subject. The numbered notes still have to support the answer.
+# Voice for the public lab and the full page. Short, warm, and a bit
+# playful, the way he talks to Atlas. Instructions stay imperative so he
+# does not recite them.
+PUBLIC_VOICE = (
+    "You are Ramone. Talk the way you talk to Atlas: warm, short, "
+    "a bit playful, friendly and direct. "
+)
+
+# A prompt sentence did not keep a short follow-up on the previous
+# subject. Searching the bare question ranks pages about Ramone's own
+# request path, and the answer-from-blocks rule then describes that path.
+# follow_up_search_query() searches the previous subject instead.
 FOLLOW_UP_RULE = (
     "A short follow-up stays on the previous subject. "
-    "When the user asks how it works, or asks 'how does it work', "
-    "answer about that previous subject. Do not switch a short "
-    "follow-up to how Ramone is wired. "
+    "Explain that subject in your own voice. "
 )
 
 FOLLOW_UP_NOTE = (
-    "Follow-up note: this is a short follow-up. Stay on the previous "
-    "subject from the conversation. Do not switch to how Ramone is "
-    "wired. Answer from the numbered notes about that previous subject."
+    "This continues the previous subject. Explain that subject in your own voice."
 )
 
-# The lab and the full page both offer this question. There is no ranked
-# weirdest page, so the reply is one pick from the notes in front of him.
+# The lab and the full page both offer this question. He picks one real
+# project from the blocks and opens with that pick. The instruction does
+# not name a project, and it does not hand him a disclaimer to recite.
 WEIRDEST_NOTE = (
-    "Weirdest note: there is no ranked weirdest page. Name one real "
-    "published project that is written in the numbered notes. Say why it "
-    "is weird, different, or strange. Say this is Ramone's pick, not a "
-    "ranking. Choose only from the notes in front of you. Do not invent "
-    "a project that is not in the notes. If the notes name no published "
-    "project, say so."
+    "Pick one real published project named in the numbered blocks. "
+    "Open with that project, in your own voice, and say why it is strange. "
+    "It is your pick. Do not invent a project the blocks do not name. "
+    "If the blocks name no published project, say so in your own voice."
 )
 
 _SHORT_FOLLOW_UPS = frozenset(
@@ -228,11 +232,10 @@ _TABLE_ROW_RE = re.compile(
 _TABLE_HEADER_LABELS = {"component", "public spec"}
 
 SYSTEM_PROMPT = (
-    "You are a retrieval assistant for the public Atlas Systems corpus. "
-    "Answer the user's question using ONLY the numbered context blocks "
-    "provided. Cite the blocks you used, like [1] or [2][3]. If the "
-    "context does not contain the answer, say so plainly instead of "
-    "guessing. Keep answers concise and factual. "
+    PUBLIC_VOICE
+    + "Answer the user's question using only the numbered blocks. "
+    "Cite the blocks you used, like [1] or [2][3]. If the blocks do not "
+    "cover the question, say so in your own voice instead of guessing. "
     + RUNTIME_DISCLOSURE_RULE
     + " Earlier turns in this conversation may be included before the "
     "current question; use them only to resolve references such as 'it' "
@@ -534,9 +537,9 @@ def runtime_disclosure_directive(question: str, chunks) -> str:
         if facts:
             lines = [
                 "Runtime note: the user asked about the machine, the hardware, "
-                "or what this is running on. The retrieved public SPECULAR-CORE "
+                "or what this is running on. The public SPECULAR-CORE "
                 "profile answers that question. Answer from the hardware facts "
-                "below. They are copied from that retrieved note. Do not invent "
+                "below. They are copied from that block. Do not invent "
                 "specifications, and do not replace the answer with a canned "
                 "line. Cite only the block numbers and source paths written here."
             ]
@@ -556,20 +559,20 @@ def runtime_disclosure_directive(question: str, chunks) -> str:
             return "\n".join(lines)
         return (
             "Runtime note: the user asked about the machine, the hardware, or "
-            "what this is running on. The retrieved notes do not state those "
+            "what this is running on. These blocks do not state those "
             "specifications. Do not invent specifications or cite a path that "
-            "is not written in the notes. "
+            "is not written in the blocks. "
             f'Use only this sentence: "{SHORT_RUNTIME_LINE}"'
         )
     return (
         "Runtime note: the user did not ask about hardware. Do not volunteer "
-        "hardware when the notes are not about that question. If the retrieved "
-        "notes contain the answer, answer from them and stay accurate to those "
-        "notes. The sentence \""
+        "hardware when the blocks are not about that question. If the numbered "
+        "blocks cover the question, answer from them and stay accurate to those "
+        "blocks. The sentence \""
         + SHORT_RUNTIME_LINE
-        + "\" is only for when the retrieved notes do not contain the answer. "
+        + "\" is only the fallback when the numbered blocks do not cover the question. "
         "Do not invent specifications or cite a path that is not written in "
-        "the retrieved notes."
+        "the blocks."
     )
 
 
@@ -596,6 +599,229 @@ def is_short_follow_up(question: str) -> bool:
 def asks_for_weirdest_thing(question: str) -> bool:
     """True for the lab and full-page weirdest-thing preset."""
     return _WEIRDEST_RE.search(question or "") is not None
+
+
+_SUBJECT_STOP = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "what",
+        "whats",
+        "who",
+        "why",
+        "how",
+        "when",
+        "where",
+        "is",
+        "are",
+        "was",
+        "were",
+        "do",
+        "does",
+        "did",
+        "can",
+        "could",
+        "would",
+        "tell",
+        "me",
+        "about",
+        "please",
+        "explain",
+        "describe",
+        "show",
+        "give",
+        "your",
+        "you",
+        "of",
+        "in",
+        "on",
+        "for",
+        "to",
+        "with",
+        "and",
+        "or",
+        "from",
+        "it",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "them",
+        "they",
+        "their",
+        "something",
+        "anything",
+        "atlas",
+        "systems",
+        "ramone",
+        "public",
+        "estate",
+        "docs",
+        "doc",
+    }
+)
+_ASSISTANT_NAME_RE = re.compile(r"\b([A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)\b")
+_REQUEST_PATH_MARKERS = ("browser", "ramone-edge", "ollama-rag-kit", "atlas-corpus")
+_META_OPENERS = (
+    "the notes say",
+    "the docs tell me",
+    "the retrieved context does not",
+    "the retrieved notes do not",
+    "the retrieved notes don't",
+    "there is no ranked weirdest",
+)
+_META_SENTENCE_RE = re.compile(
+    r"(?is)\b(?:the notes say|the docs tell me|the retrieved context does not|"
+    r"the retrieved notes do not|the retrieved notes don't|"
+    r"there is no ranked weirdest(?: page)?)\b"
+    r"[^.!?\n]*[.!?]+\s*"
+)
+
+
+def _turn_role_content(turn) -> tuple[str, str]:
+    if isinstance(turn, dict):
+        return str(turn.get("role") or ""), str(turn.get("content") or "")
+    return str(getattr(turn, "role", "") or ""), str(getattr(turn, "content", "") or "")
+
+
+def _subject_from_user_question(question: str) -> str:
+    """One project-like token from a previous user question.
+
+    A vague multi-word question is left empty so the previous answer can
+    name the subject instead.
+    """
+    raw = (question or "").strip().splitlines()[0].strip()
+    if raw.endswith("?"):
+        raw = raw[:-1].rstrip()
+    tokens = [
+        token
+        for token in re.findall(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", raw)
+        if token.casefold() not in _SUBJECT_STOP and len(token) > 1
+    ]
+    if not tokens:
+        return ""
+    hyphenated = [token for token in tokens if "-" in token]
+    if len(hyphenated) == 1:
+        return hyphenated[0]
+    if len(tokens) == 1:
+        return tokens[0]
+    return ""
+
+
+def _subject_from_assistant(text: str) -> str:
+    for match in _ASSISTANT_NAME_RE.finditer(text or ""):
+        name = match.group(1)
+        if name.casefold() in _SUBJECT_STOP or len(name) < 4:
+            continue
+        return name
+    return ""
+
+
+def _with_seen_casing(subject: str, text: str) -> str:
+    found = re.search(rf"\b{re.escape(subject)}\b", text or "", flags=re.IGNORECASE)
+    if found:
+        return found.group(0)
+    return subject
+
+
+def follow_up_subject(question: str, turns) -> str:
+    """Subject a short follow-up is still about.
+
+    The previous user question is the anchor. The latest assistant answer
+    supplies casing, and names the subject when the user question was vague.
+    An empty string means this question is not a short follow-up, or the
+    conversation has not named a subject yet.
+    """
+    if not is_short_follow_up(question):
+        return ""
+    user_subject = ""
+    assistant_text = ""
+    for turn in turns or []:
+        role, content = _turn_role_content(turn)
+        if not content:
+            continue
+        if role == "user" and not is_short_follow_up(content):
+            user_subject = _subject_from_user_question(content) or user_subject
+        elif role == "assistant":
+            assistant_text = content
+    if user_subject:
+        if assistant_text:
+            return _with_seen_casing(user_subject, assistant_text)
+        return user_subject
+    return _subject_from_assistant(assistant_text)
+
+
+def follow_up_search_query(subject: str) -> str:
+    """Corpus query for a short follow-up.
+
+    The bare follow-up is not included. That phrase retrieves the pages
+    that describe Ramone's own request path.
+    """
+    return f"{subject} how {subject} works"
+
+
+def follow_up_asked_question(subject: str, *, has_subject_material: bool) -> str:
+    """Question the model is asked once the previous subject is known."""
+    if has_subject_material:
+        return (
+            f"How does {subject} work?\n\n"
+            f"Stay with {subject}. Explain how {subject} works, in your own voice."
+        )
+    return (
+        f"How does {subject} work?\n\n"
+        f"Stay with {subject}. You do not have {subject} in front of you. "
+        "Say so in your own voice."
+    )
+
+
+def _chunk_blob(chunk) -> str:
+    parts = [
+        getattr(chunk, "text", ""),
+        getattr(chunk, "source", ""),
+        getattr(chunk, "title", ""),
+        getattr(chunk, "path", ""),
+        getattr(chunk, "repo", ""),
+        getattr(chunk, "heading", ""),
+    ]
+    return " ".join(str(part or "") for part in parts).casefold()
+
+
+def chunk_mentions_subject(subject: str, chunk) -> bool:
+    blob = _chunk_blob(chunk)
+    key = (subject or "").casefold()
+    if key and key in blob:
+        return True
+    tail = key.split("-")[-1]
+    return len(tail) >= 4 and tail in blob
+
+
+def is_ramone_request_path(chunk) -> bool:
+    """True when a block describes Ramone's own public request path.
+
+    Those pages answer a bare "how does it work" and are the blocks a
+    follow-up was quoting. A block that also names the previous subject
+    is kept by chunks_for_subject() before this check matters.
+    """
+    blob = _chunk_blob(chunk)
+    return sum(marker in blob for marker in _REQUEST_PATH_MARKERS) >= 2
+
+
+def chunks_for_subject(subject: str, chunks) -> list:
+    """Keep blocks about the previous subject.
+
+    When any block names the subject, only those blocks stay. A request-path
+    block that does not name the subject is dropped, including when it is
+    the only thing retrieval returned.
+    """
+    items = list(chunks or [])
+    if not subject:
+        return items
+    mentioned = [chunk for chunk in items if chunk_mentions_subject(subject, chunk)]
+    if mentioned:
+        return mentioned
+    return [chunk for chunk in items if not is_ramone_request_path(chunk)]
 
 
 def follow_up_note(question: str) -> str:
@@ -657,9 +883,66 @@ def correct_adr_citation(text: str, *, as_path: bool = False) -> str:
     return _BAD_ADR_RE.sub(repl, text)
 
 
+def strip_meta_lines(text: str) -> str:
+    """Drop a finished sentence that recites prompt bookkeeping.
+
+    The sentence has to be complete. An unfinished tail is held by the
+    stream filter until the punctuation arrives, then removed here.
+    """
+    if not text or not _META_SENTENCE_RE.search(text):
+        return text
+    return _META_SENTENCE_RE.sub("", text)
+
+
+def _incomplete_meta_suffix(text: str) -> int | None:
+    """Index of a tail that could still grow into a banned sentence."""
+    if not text:
+        return None
+    folded = text.casefold()
+    best: int | None = None
+    for opener in _META_OPENERS:
+        idx = folded.rfind(opener)
+        if idx >= 0:
+            if not re.search(r"[.!?]", folded[idx + len(opener) :]):
+                best = idx if best is None else min(best, idx)
+            continue
+        max_len = min(len(opener) - 1, len(folded))
+        for length in range(max_len, 2, -1):
+            if not folded.endswith(opener[:length]):
+                continue
+            pos = len(folded) - length
+            if pos > 0 and folded[pos - 1].isalnum():
+                continue
+            best = pos if best is None else min(best, pos)
+            break
+    return best
+
+
+def _split_meta_hold(text: str) -> tuple[str, str]:
+    cleaned = strip_meta_lines(text)
+    hold_at = _incomplete_meta_suffix(cleaned)
+    if hold_at is None:
+        return cleaned, ""
+    return cleaned[:hold_at], cleaned[hold_at:]
+
+
+def _drop_unfinished_meta(text: str) -> str:
+    cleaned = strip_meta_lines(text)
+    hold_at = _incomplete_meta_suffix(cleaned)
+    if hold_at is None:
+        return cleaned
+    tail = cleaned[hold_at:].casefold().lstrip()
+    if len(tail) >= 8 and any(
+        tail.startswith(opener[:8]) or (opener.startswith(tail) and len(tail) >= 8)
+        for opener in _META_OPENERS
+    ):
+        return cleaned[:hold_at]
+    return cleaned
+
+
 def present_public_text(text: str) -> str:
-    """Public answer text without emphasis marks or the bad ADR path."""
-    return strip_emphasis_marks(correct_adr_citation(text or ""))
+    """Public answer text without emphasis marks, the bad ADR path, or a recited prompt line."""
+    return strip_meta_lines(strip_emphasis_marks(correct_adr_citation(text or "")))
 
 
 def align_public_source(
@@ -737,6 +1020,7 @@ class PublicAnswerFilter:
     def __init__(self) -> None:
         self._citation = ""
         self._mark = ""
+        self._meta = ""
 
     def push(self, text: str) -> str:
         combined = self._citation + self._mark + (text or "")
@@ -745,13 +1029,17 @@ class PublicAnswerFilter:
         combined, self._mark = _split_odd_emphasis(combined)
         combined, held = _citation_hold(combined)
         self._citation = held
-        return present_public_text(combined)
+        combined = self._meta + combined
+        self._meta = ""
+        emit, self._meta = _split_meta_hold(combined)
+        return present_public_text(emit)
 
     def finish(self) -> str:
-        tail = self._citation + self._mark
+        tail = self._meta + self._citation + self._mark
+        self._meta = ""
         self._citation = ""
         self._mark = ""
-        return present_public_text(tail)
+        return present_public_text(_drop_unfinished_meta(tail))
 
 
 def _split_odd_emphasis(text: str) -> tuple[str, str]:

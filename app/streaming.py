@@ -45,12 +45,18 @@ from app.memory import (
 from app.retriever import (
     FOLLOW_UP_RULE,
     GROUNDING_RULES,
+    PUBLIC_VOICE,
     RUNTIME_DISCLOSURE_RULE,
     SOURCE_USE_RULES,
     CorpusUnreachable,
     PublicAnswerFilter,
     _context_excerpt,
+    chunk_mentions_subject,
+    chunks_for_subject,
     cited_source,
+    follow_up_asked_question,
+    follow_up_search_query,
+    follow_up_subject,
     present_public_text,
     prompt_question_notes,
     public_boundary_refusal,
@@ -72,12 +78,11 @@ _SOURCE_PREFIX_RE = re.compile(r"^\d+\s*[-_\s]*")
 _SOURCE_WORD_RE = re.compile(r"[^a-z0-9]+")
 
 STREAM_SYSTEM_PROMPT = (
-    "You are Ramone, the live infrastructure assistant for Atlas Systems. "
-    "Answer the user's question using only the numbered context blocks "
-    "provided. Cite the blocks you used, like [1] or [2][3]. If the "
-    "context does not contain the answer, say so plainly and suggest where "
-    "on atlas-systems.uk they might find it. Keep answers concise and "
-    "factual. "
+    PUBLIC_VOICE
+    + "Answer the user's question using only the numbered blocks. "
+    "Cite the blocks you used, like [1] or [2][3]. If the blocks do not "
+    "cover the question, say so in your own voice and suggest where "
+    "on atlas-systems.uk they might look. "
     + RUNTIME_DISCLOSURE_RULE
     + " Earlier turns in this conversation may be included before "
     "the current question; use them only to resolve references such as "
@@ -160,6 +165,7 @@ async def _stream_answer(
     history_messages: list[dict[str, str]] = []
     prompt_question = body.question
     retrieval_question = body.question
+    turns: list[Any] = []
 
     if session_id and settings.memory_context_turns > 0:
         try:
@@ -172,6 +178,14 @@ async def _stream_answer(
             logger.exception("failed to load memory for session=%s", session_id)
             session_id = None
             memory_collection = None
+            turns = []
+
+    # A bare "how does it work" searches the pages that describe this
+    # service's own request path. Once the conversation has a subject,
+    # search that subject and ask about that subject.
+    subject = follow_up_subject(body.question, turns)
+    if subject:
+        retrieval_question = follow_up_search_query(subject)
 
     try:
         chunks = await retrieve(http, settings, retrieval_question, top_k)
@@ -196,15 +210,23 @@ async def _stream_answer(
         yield _sse({"type": "done"})
         return
 
+    if subject:
+        chunks = chunks_for_subject(subject, chunks)
+        final_question = follow_up_asked_question(
+            subject,
+            has_subject_material=any(chunk_mentions_subject(subject, chunk) for chunk in chunks),
+        )
+    else:
+        prompt_subjects = _source_subjects_for_prompt(prompt_question, chunks)
+        final_question = _question_with_resolved_subjects(body.question, prompt_subjects)
+
     # Emit sources first. The client uses these to render citations
-    # while the model is still generating.
+    # while the model is still generating. A follow-up's cards are the
+    # subject blocks, not the request-path blocks that were filtered out.
     sources_payload = [
-        public_source_event(c, prompt_question, preview_limit=180) for c in chunks
+        public_source_event(c, final_question, preview_limit=180) for c in chunks
     ]
     yield _sse({"type": "sources", "sources": sources_payload})
-
-    prompt_subjects = _source_subjects_for_prompt(prompt_question, chunks)
-    final_question = _question_with_resolved_subjects(body.question, prompt_subjects)
 
     messages = [{"role": "system", "content": STREAM_SYSTEM_PROMPT}]
     messages.extend(history_messages)

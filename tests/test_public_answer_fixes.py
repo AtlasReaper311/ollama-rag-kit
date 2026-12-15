@@ -97,6 +97,17 @@ def test_weirdest_question_is_a_pick_from_the_notes():
         assert "Follow-up note:" not in text
 
 
+def test_short_follow_up_is_an_exact_opening_line():
+    from app.retriever import is_short_follow_up
+
+    assert is_short_follow_up("how does it work")
+    assert is_short_follow_up("  And how does it work?  ")
+    assert is_short_follow_up("how does it work\n\nResolved subject(s): blackbox.")
+    assert not is_short_follow_up("How does the CI/CD pipeline work?")
+    assert not is_short_follow_up("\n" * 2000)
+    assert not is_short_follow_up("how does it work today")
+
+
 def test_unrelated_question_does_not_ask_for_a_weirdest_pick():
     prompt = build_prompt(
         "What does atlas-corpus do?",

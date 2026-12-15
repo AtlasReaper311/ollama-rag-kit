@@ -171,9 +171,19 @@ WEIRDEST_NOTE = (
     "project, say so."
 )
 
-_SHORT_FOLLOW_UP_RE = re.compile(
-    r"(?i)(?:^|\n)\s*(?:and\s+)?how (?:does|do) (?:it|that|this|they|those) "
-    r"work\s*\??\s*(?:\n|$)"
+_SHORT_FOLLOW_UPS = frozenset(
+    {
+        "how does it work",
+        "how does that work",
+        "how does this work",
+        "how do they work",
+        "how do those work",
+        "and how does it work",
+        "and how does that work",
+        "and how does this work",
+        "and how do they work",
+        "and how do those work",
+    }
 )
 _WEIRDEST_RE = re.compile(
     r"(?i)\bwhat(?:['’]s| is) the weirdest thing in your docs\b"
@@ -563,9 +573,24 @@ def runtime_disclosure_directive(question: str, chunks) -> str:
     )
 
 
+def _opening_question(question: str) -> str:
+    """First line of a question, with spacing collapsed and a trailing ? removed."""
+    text = (question or "").strip()
+    if not text:
+        return ""
+    line = " ".join(text.splitlines()[0].split())
+    if line.endswith("?"):
+        line = line[:-1].rstrip()
+    return line.casefold()
+
+
 def is_short_follow_up(question: str) -> bool:
-    """True when a short question still refers to the previous subject."""
-    return _SHORT_FOLLOW_UP_RE.search(question or "") is not None
+    """True when a short question still refers to the previous subject.
+
+    The check is an exact first-line match. A regular expression here was
+    polynomial on a long run of blank lines.
+    """
+    return _opening_question(question) in _SHORT_FOLLOW_UPS
 
 
 def asks_for_weirdest_thing(question: str) -> bool:

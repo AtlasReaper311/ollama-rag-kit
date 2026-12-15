@@ -31,6 +31,7 @@ from app.retriever import (
     build_prompt,
     generate_answer,
     public_boundary_refusal,
+    public_search_query,
     SYSTEM_PROMPT,
     retrieve,
 )
@@ -129,6 +130,34 @@ def test_retrieve_maps_deployed_hit_shape_and_sends_internal_header():
     assert chunk.heading == "CI/CD"
     assert chunk.source_class == "public-classified"
     assert "GitHub Actions" in chunk.text
+
+
+def test_starter_and_weirdest_questions_search_for_their_own_facts():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"query": "q", "hits": [], "took_ms": 1})
+
+    async def asked(question: str) -> str:
+        async with client_with(handler) as client:
+            await retrieve(client, make_settings(), question, 4)
+        return captured["body"]["query"]
+
+    assert run(asked("What is Atlas Systems?")) == public_search_query("What is Atlas Systems?")
+    assert run(asked("How is reliability proven across the estate?")) == public_search_query(
+        "How is reliability proven across the estate?"
+    )
+    assert run(asked("What's the weirdest thing in your docs?")) == public_search_query(
+        "What's the weirdest thing in your docs?"
+    )
+    assert run(asked("Do you ever get bored?")) == "Do you ever get bored?"
+    assert run(asked("how do deploys work")) == "how do deploys work"
+    fit = run(asked("How does the public estate fit together?"))
+    project = run(asked("Show me an engineering project with evidence."))
+    assert fit != project
+    assert "publication membrane" not in fit.casefold()
+    assert "publication membrane" not in project.casefold()
 
 
 def test_retrieve_accepts_the_shorthand_hit_spelling():

@@ -146,11 +146,19 @@ RUNTIME_DISCLOSURE_RULE = (
 
 # Voice for every public question, on the lab and the full page.
 # Short, warm, and a little playful, the way he talks to Atlas.
-# The follow-up and weirdest notes add a task. They do not turn the voice on.
+# The follow-up, weirdest, and starter notes add a task. They do not turn the voice on.
 # Instructions stay imperative so he does not recite them.
+# A different question has to use different facts. The same portfolio
+# paragraph was answering every starter.
 PUBLIC_VOICE = (
     "You are Ramone. Answer every question the way you talk to Atlas: "
     "short, warm, a little playful, friendly and direct. "
+    "Match the question in front of you, and use different facts for different questions. "
+    "Stay short and friendly when a short answer is enough. "
+    "When the notes have more that the question needs, say that too, still friendly, "
+    "and do not write an essay. "
+    "Write plain sentences. Use a short list only when the notes are a list. "
+    "Do not use raw markdown. Keep citations like [1]. "
 )
 
 # Repeated beside the question. A system line alone was not enough: he
@@ -158,6 +166,13 @@ PUBLIC_VOICE = (
 ANSWER_VOICE = (
     "Answer this question in your own voice: short, warm, a little playful, "
     "friendly and direct, the way you talk to Atlas. "
+    "Match the question in front of you. "
+    "Different questions use different facts from the numbered blocks. "
+    "Stay short and friendly when a short answer is enough. "
+    "When the blocks have more that this question needs, say that too, "
+    "still friendly, and do not write an essay. "
+    "Write plain sentences. Use a short list only when the notes are a list. "
+    "Do not use raw markdown. Keep citations like [1]. "
     "Stay with the public facts in the numbered blocks and cite the blocks you used."
 )
 
@@ -174,17 +189,57 @@ FOLLOW_UP_NOTE = (
     "This continues the previous subject. Explain that subject in your own voice."
 )
 
-# The lab and the full page both offer this question. He picks one real
-# project from the blocks and opens with that pick. The instruction does
-# not name a project, and it does not hand him a disclaimer to recite.
+# The lab and the full page both offer this question. He picks one
+# strange or different public thing from the blocks and says why.
+# The instruction does not name a thing, and it does not hand him the
+# Never Public policy to recite.
 WEIRDEST_NOTE = (
-    "Pick one real published project named in the numbered blocks. "
-    "Open with that project, in your own voice, and say why it is strange or different. "
+    "Pick one strange or different public thing named in the numbered blocks. "
+    "It can be a project, a page, or another public thing. "
+    "Open with that thing, in your own voice, and say why it is strange or different. "
     "It is your pick in the moment. Do not rank the projects, and do not write a policy. "
-    "Do not invent a project the blocks do not name. "
+    "Do not default to the Never Public policy. "
+    "Do not invent a thing the blocks do not name. "
     "Do not describe the notes, and do not quote an earlier reply. "
-    "If the blocks name no published project, say so in your own voice."
+    "If the blocks name nothing strange or different, say so in your own voice."
 )
+WEIRDEST_SEARCH_QUERY = (
+    "distinctive published public project case study or public page"
+)
+
+# The four full-page starters were all answered with the same portfolio
+# and publication-membrane paragraph. Each one searches for, and is
+# asked to use, a different kind of fact. Easter-egg lines are not here.
+_PUBLIC_PRESETS: dict[str, tuple[str, str]] = {
+    "what is atlas systems": (
+        "Atlas Systems live technical estate public website status retrieval case studies local AI infrastructure",
+        "The user asked what Atlas Systems is. "
+        "Say what it is, in your own voice, from the blocks that describe the estate. "
+        "Stay short and friendly when that is enough, and use the specific facts those blocks give when they have more. "
+        "Do not answer with the portfolio or publication-membrane paragraph.",
+    ),
+    "how does the public estate fit together": (
+        "public estate map how the public surfaces and layers connect ramone-edge ollama-rag-kit atlas-corpus atlas-infra",
+        "The user asked how the public estate fits together. "
+        "Name the public pieces and how they connect, in your own voice, from the blocks about surfaces and layers. "
+        "Stay short and friendly when that is enough, and use the specific facts those blocks give when they have more. "
+        "Do not answer with the portfolio or publication-membrane paragraph.",
+    ),
+    "show me an engineering project with evidence": (
+        "published engineering case study project with evidence how it was built",
+        "The user asked for an engineering project with evidence. "
+        "Name one project the blocks describe and the evidence those blocks give for it, in your own voice. "
+        "Stay short and friendly when that is enough, and use the specific facts those blocks give when they have more. "
+        "Do not answer with the portfolio or publication-membrane paragraph.",
+    ),
+    "how is reliability proven across the estate": (
+        "public status surface SLO component health how reliability is shown evidence",
+        "The user asked how reliability is proven. "
+        "Say how the blocks show that, in your own voice, from status, health, or evidence material. "
+        "Stay short and friendly when that is enough, and use the specific facts those blocks give when they have more. "
+        "Do not answer with the portfolio or publication-membrane paragraph.",
+    ),
+}
 
 _SHORT_FOLLOW_UPS = frozenset(
     {
@@ -204,6 +259,9 @@ _WEIRDEST_RE = re.compile(
     r"(?i)\bwhat(?:['’]s| is) the weirdest thing in your docs\b"
 )
 _EMPHASIS_RE = re.compile(r"\*\*|__")
+_HEADING_RE = re.compile(r"(?m)^[ \t]{0,3}#{1,6}[ \t]+")
+_BACKTICK_RE = re.compile(r"`+")
+_MD_LINK_RE = re.compile(r"\[([^\]\n]+)\]\([^)\s]+\)")
 _OTHER_ADR_RE = re.compile(r"ADR-(?!0013)\d{4}", re.IGNORECASE)
 _ADR_0013_RE = re.compile(r"ADR-0013", re.IGNORECASE)
 _BAD_ADR_RE = re.compile(
@@ -440,7 +498,7 @@ async def retrieve(
     Raises CorpusUnreachable for any outcome that is not a well formed
     200; zero hits is a legitimate empty result, not an error.
     """
-    query = _corpus_query(question)
+    query = _corpus_query(public_search_query(question) or question)
     k = max(1, min(int(top_k), CORPUS_TOP_K_MAX))
     url = settings.atlas_corpus_url.rstrip("/") + "/search"
     timeout = httpx.Timeout(
@@ -489,7 +547,7 @@ async def retrieve(
         k,
         len(query),
     )
-    return chunks
+    return order_public_chunks(question, chunks)
 
 
 def asks_for_machine_or_hardware(question: str) -> bool:
@@ -607,9 +665,38 @@ def is_short_follow_up(question: str) -> bool:
     return _opening_question(question) in _SHORT_FOLLOW_UPS
 
 
+def _preset_line(question: str) -> str:
+    """Opening line of a starter, with one trailing full stop removed.
+
+    Follow-up matching stays on _opening_question(), which only drops a
+    question mark. Two starters end with a full stop.
+    """
+    line = _opening_question(question)
+    if line.endswith("."):
+        line = line[:-1].rstrip()
+    return line
+
+
 def asks_for_weirdest_thing(question: str) -> bool:
     """True for the lab and full-page weirdest-thing preset."""
     return _WEIRDEST_RE.search(question or "") is not None
+
+
+def public_search_query(question: str) -> str:
+    """Corpus query when the asked question would retrieve the wrong page.
+
+    The four public starters were landing on one portfolio and
+    publication-membrane paragraph. The weirdest-thing question was
+    landing on the Never Public policy. Each one searches for its own
+    facts. An ordinary question, a follow-up subject query, and an
+    easter-egg line are left unchanged.
+    """
+    preset = _PUBLIC_PRESETS.get(_preset_line(question))
+    if preset:
+        return preset[0]
+    if asks_for_weirdest_thing(question):
+        return WEIRDEST_SEARCH_QUERY
+    return ""
 
 
 _SUBJECT_STOP = frozenset(
@@ -804,6 +891,37 @@ def _chunk_blob(chunk) -> str:
     return " ".join(str(part or "") for part in parts).casefold()
 
 
+def _is_membrane_chunk(chunk) -> bool:
+    return "publication membrane" in _chunk_blob(chunk)
+
+
+def _is_never_public_chunk(chunk) -> bool:
+    blob = _chunk_blob(chunk)
+    return "never public" in blob or "never add these to public" in blob
+
+
+def order_public_chunks(question: str, chunks) -> list:
+    """Lead with blocks that can answer this question.
+
+    The publication-membrane paragraph and the Never Public policy were
+    ranking first for questions they do not answer. When another block
+    is present, those blocks move behind it. They stay when they are
+    the only material retrieval returned.
+    """
+    items = list(chunks or [])
+    if asks_for_weirdest_thing(question):
+        defer = _is_never_public_chunk
+    elif _preset_line(question) in _PUBLIC_PRESETS:
+        defer = _is_membrane_chunk
+    else:
+        return items
+    leading = [chunk for chunk in items if not defer(chunk)]
+    trailing = [chunk for chunk in items if defer(chunk)]
+    if leading and trailing:
+        return leading + trailing
+    return items
+
+
 def chunk_mentions_subject(subject: str, chunk) -> bool:
     blob = _chunk_blob(chunk)
     key = (subject or "").casefold()
@@ -850,16 +968,28 @@ def follow_up_note(question: str) -> str:
 def weirdest_note(question: str) -> str:
     """Turn note for the weirdest-thing question.
 
-    The note names no project. The project has to be one the retrieved
-    notes already name.
+    The note names no project and no policy. The thing has to be one
+    the retrieved notes already name.
     """
     if not asks_for_weirdest_thing(question):
         return ""
     return WEIRDEST_NOTE
 
 
+def preset_answer_note(question: str) -> str:
+    """Turn note for one full-page starter.
+
+    Each starter names a different job. None of them is an easter egg,
+    and none of them is told to recite the publication-membrane paragraph.
+    """
+    preset = _PUBLIC_PRESETS.get(_preset_line(question))
+    if not preset:
+        return ""
+    return preset[1]
+
+
 def prompt_question_notes(question: str, chunks) -> str:
-    """Runtime, follow-up, and weirdest notes, then the voice for this question.
+    """Runtime, follow-up, weirdest, and starter notes, then the voice.
 
     The voice is last so an ordinary question closes on it, not on a rule.
     A preset note still names its task. It does not replace the voice.
@@ -868,6 +998,7 @@ def prompt_question_notes(question: str, chunks) -> str:
         runtime_disclosure_directive(question, chunks),
         follow_up_note(question),
         weirdest_note(question),
+        preset_answer_note(question),
         ANSWER_VOICE,
     ]
     return "\n\n".join(note for note in notes if note)
@@ -878,6 +1009,19 @@ def strip_emphasis_marks(text: str) -> str:
     if not text:
         return text
     return _EMPHASIS_RE.sub("", text)
+
+
+def strip_raw_markdown(text: str) -> str:
+    """Remove heading marks, backticks, and markdown links.
+
+    A short list is left as it is. Citation markers such as [1] have no
+    destination, so they stay.
+    """
+    if not text:
+        return text
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _HEADING_RE.sub("", text)
+    return _BACKTICK_RE.sub("", text)
 
 
 def correct_adr_citation(text: str, *, as_path: bool = False) -> str:
@@ -962,8 +1106,10 @@ def _drop_unfinished_meta(text: str) -> str:
 
 
 def present_public_text(text: str) -> str:
-    """Public answer text without emphasis marks, the bad ADR path, or a recited prompt line."""
-    return strip_meta_lines(strip_emphasis_marks(correct_adr_citation(text or "")))
+    """Public answer text without raw markdown, the bad ADR path, or a recited prompt line."""
+    return strip_meta_lines(
+        strip_raw_markdown(strip_emphasis_marks(correct_adr_citation(text or "")))
+    )
 
 
 def align_public_source(

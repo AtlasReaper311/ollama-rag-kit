@@ -3,9 +3,12 @@
 A short follow-up stays on the previous subject by searching that
 subject, not the bare question. Every question, not only that follow-up
 or the weirdest-thing preset, is answered in his own voice. The
-weirdest-thing question is one pick from the retrieved blocks. Public
-answer text does not show raw emphasis marks, a recited prompt line, or
-the docs/acrs spelling of ADR-0013.
+weirdest-thing question is one strange or different public thing from
+the retrieved blocks, not the Never Public policy. The four full-page
+starters each use different facts and do not share the portfolio or
+publication-membrane paragraph. Easter-egg lines are left alone. Public
+answer text does not show raw markdown, a recited prompt line, or the
+docs/acrs spelling of ADR-0013.
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from app.retriever import (
     FOLLOW_UP_RULE,
     SYSTEM_PROMPT,
     WEIRDEST_NOTE,
+    WEIRDEST_SEARCH_QUERY,
+    _PUBLIC_PRESETS,
     PublicAnswerFilter,
     RetrievedChunk,
     build_prompt,
@@ -31,7 +36,9 @@ from app.retriever import (
     follow_up_asked_question,
     follow_up_search_query,
     follow_up_subject,
+    order_public_chunks,
     present_public_text,
+    public_search_query,
     public_source_event,
 )
 from app.streaming import STREAM_SYSTEM_PROMPT, _build_prompt
@@ -108,7 +115,8 @@ def test_how_does_it_work_prompt_keeps_the_previous_subject():
         question_line = text.split("Question:", 1)[1]
         assert "how does it work" in question_line.lower()
         _assert_no_meta_lines(text)
-    assert "Open with that project" not in prompt
+    assert "Open with that thing" not in prompt
+    assert "publication-membrane" not in prompt
 
 
 def test_blackbox_follow_up_searches_blackbox_not_the_request_path():
@@ -155,12 +163,14 @@ def test_weirdest_pick_opens_with_the_project_not_a_preamble():
     prompt = build_prompt(question, chunks)
     streamed = _build_prompt(question, chunks)
 
-    assert "Open with that project" in note
+    assert "strange or different public thing" in note
+    assert "Open with that thing" in note
     assert "why it is strange or different" in note
     assert "your pick in the moment" in note
     assert "Do not rank the projects" in note
     assert "do not write a policy" in note
-    assert "Do not invent a project the blocks do not name." in note
+    assert "Do not default to the Never Public policy." in note
+    assert "Do not invent a thing the blocks do not name." in note
     assert "Do not describe the notes" in note
     assert "do not quote an earlier reply" in note
     assert "Signal Garden" not in note
@@ -194,11 +204,133 @@ def test_unrelated_question_does_not_ask_for_a_weirdest_pick():
         assert ANSWER_VOICE in text
         assert "cite the blocks you used" in text
         assert "public facts" in text
+        assert "plain sentences" in text
         assert "Weirdest note:" not in text
         assert "Follow-up note:" not in text
-        assert "Open with that project" not in text
+        assert "Open with that thing" not in text
+        assert "publication-membrane" not in text
         assert FOLLOW_UP_NOTE not in text
         _assert_no_meta_lines(text)
+
+
+_STARTER_QUESTIONS = (
+    "What is Atlas Systems?",
+    "How does the public estate fit together?",
+    "Show me an engineering project with evidence.",
+    "How is reliability proven across the estate?",
+)
+
+
+def test_starter_questions_use_different_facts():
+    notes = []
+    queries = []
+    for question in _STARTER_QUESTIONS:
+        prompt = build_prompt(question, [_chunk("A public note.", "atlas-systems/README.md")])
+        streamed = _build_prompt(question, [_chunk("A public note.", "atlas-systems/README.md")])
+        note = prompt.split("Question:", 1)[0]
+        notes.append(note)
+        query = public_search_query(question)
+        queries.append(query)
+        for text in (prompt, streamed):
+            assert "Do not answer with the portfolio or publication-membrane paragraph." in text
+            assert ANSWER_VOICE in text
+            assert "cite the blocks you used" in text
+            assert "plain sentences" in text
+            assert "short list only when the notes are a list" in text
+            assert FOLLOW_UP_NOTE not in text
+            assert WEIRDEST_NOTE not in text
+            _assert_no_meta_lines(text)
+        assert follow_up_subject(question, []) == ""
+        assert "publication membrane" not in query.casefold()
+        assert "never public" not in query.casefold()
+    assert len(set(notes)) == 4
+    assert len(set(queries)) == 4
+    assert "what Atlas Systems is" in notes[0]
+    assert "how the public estate fits together" in notes[1]
+    assert "engineering project with evidence" in notes[2]
+    assert "how reliability is proven" in notes[3]
+    assert "blocks that describe the estate" in notes[0]
+    assert "surfaces and layers" in notes[1]
+    assert "evidence those blocks give" in notes[2]
+    assert "status, health, or evidence" in notes[3]
+
+
+def test_easter_egg_question_is_left_unchanged():
+    question = "Do you ever get bored?"
+    chunks = [_chunk("Atlas Systems is a public estate.", "atlas-systems/README.md")]
+    prompt = build_prompt(question, chunks)
+    streamed = _build_prompt(question, chunks)
+    for text in (prompt, streamed):
+        assert ANSWER_VOICE in text
+        assert WEIRDEST_NOTE not in text
+        assert "publication-membrane" not in text
+        assert "Do you ever get bored?" in text
+        _assert_no_meta_lines(text)
+    assert public_search_query(question) == ""
+    assert public_search_query("how does it work") == ""
+    assert public_search_query("Blackbox how Blackbox works") == ""
+
+
+def test_weirdest_search_avoids_the_never_public_policy():
+    question = "What's the weirdest thing in your docs?"
+    assert public_search_query(question) == WEIRDEST_SEARCH_QUERY
+    assert "never public" not in WEIRDEST_SEARCH_QUERY.casefold()
+    assert "weirdest" not in WEIRDEST_SEARCH_QUERY.casefold()
+    policy = _chunk(
+        "Never Public. Never add these to public atlas-corpus.",
+        "atlas-corpus/docs/atlas-public-retrieval-map.md",
+        title="Never Public",
+    )
+    project = _chunk(
+        "SONIN listens to its own output and composes from that.",
+        "atlas-corpus/docs/atlas-public-case-studies.md",
+        title="SONIN",
+    )
+    ordered = order_public_chunks(question, [policy, project])
+    assert ordered == [project, policy]
+    assert order_public_chunks(question, [policy]) == [policy]
+
+
+def test_starter_search_puts_the_membrane_paragraph_last():
+    question = "Show me an engineering project with evidence."
+    membrane = _chunk(
+        "atlas-api-public is the publication membrane between internal evidence producers and the public portfolio.",
+        "atlas-api-public/README.md",
+        title="How it fits",
+    )
+    project = _chunk(
+        "SlamPunk is a 15-stem dynamic music system with a published case study.",
+        "atlas-corpus/docs/atlas-public-case-studies.md",
+        title="SlamPunk",
+    )
+    assert order_public_chunks(question, [membrane, project]) == [project, membrane]
+    assert order_public_chunks(question, [membrane]) == [membrane]
+    assert order_public_chunks("What does atlas-corpus do?", [membrane, project]) == [
+        membrane,
+        project,
+    ]
+    assert set(_PUBLIC_PRESETS) == {
+        "what is atlas systems",
+        "how does the public estate fit together",
+        "show me an engineering project with evidence",
+        "how is reliability proven across the estate",
+    }
+
+
+def test_raw_markdown_is_stripped_and_a_list_stays():
+    spoken = (
+        "# Estate\n"
+        "The `RAM` is **64 GB**. See [the profile](https://atlas-systems.uk/lab).\n"
+        "- SONIN listens to itself.\n"
+        "- SlamPunk ducks the mix."
+    )
+    assert present_public_text(spoken) == (
+        "Estate\n"
+        "The RAM is 64 GB. See the profile.\n"
+        "- SONIN listens to itself.\n"
+        "- SlamPunk ducks the mix."
+    )
+    assert "[1]" in present_public_text("See [1] for the case study.")
 
 
 def test_recited_prompt_lines_are_stripped_from_the_answer():

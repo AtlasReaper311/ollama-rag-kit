@@ -43,14 +43,19 @@ from app.memory import (
     validate_session_id,
 )
 from app.retriever import (
+    FOLLOW_UP_RULE,
     GROUNDING_RULES,
     RUNTIME_DISCLOSURE_RULE,
     SOURCE_USE_RULES,
     CorpusUnreachable,
+    PublicAnswerFilter,
     _context_excerpt,
+    cited_source,
+    present_public_text,
+    prompt_question_notes,
     public_boundary_refusal,
+    public_source_event,
     retrieve,
-    runtime_disclosure_directive,
 )
 from app.write_policy import require_writes_enabled
 
@@ -82,6 +87,7 @@ STREAM_SYSTEM_PROMPT = (
     "user message explicitly asks for them. Earlier turns are for resolving "
     "references only, such as pronouns or 'your previous answer,' never for "
     "carrying forward how a past answer was structured. "
+    + FOLLOW_UP_RULE
     + GROUNDING_RULES
 )
 
@@ -193,20 +199,7 @@ async def _stream_answer(
     # Emit sources first. The client uses these to render citations
     # while the model is still generating.
     sources_payload = [
-        {
-            "id": getattr(c, "id", "") or f"{c.source}#{c.chunk_index}",
-            "title": getattr(c, "title", "") or c.source,
-            "url": getattr(c, "url", ""),
-            "repo": getattr(c, "repo", ""),
-            "path": getattr(c, "path", ""),
-            "doc_type": getattr(c, "doc_type", ""),
-            "heading": getattr(c, "heading", ""),
-            "source_class": getattr(c, "source_class", ""),
-            "source_scope": getattr(c, "source_scope", ""),
-            "source_lifecycle": getattr(c, "source_lifecycle", ""),
-            "preview": _context_excerpt(c.text, prompt_question, limit=180),
-        }
-        for c in chunks
+        public_source_event(c, prompt_question, preview_limit=180) for c in chunks
     ]
     yield _sse({"type": "sources", "sources": sources_payload})
 
@@ -239,6 +232,22 @@ async def _stream_answer(
     started = time.perf_counter()
     full_answer = ""
     completed = False
+    answer_filter = PublicAnswerFilter()
+
+    def take_answer_text(text: str) -> str:
+        nonlocal full_answer
+        cleaned = answer_filter.push(text)
+        if cleaned:
+            full_answer += cleaned
+        return cleaned
+
+    def flush_answer_text() -> str:
+        nonlocal full_answer
+        cleaned = answer_filter.finish()
+        if cleaned:
+            full_answer += cleaned
+        return cleaned
+
     try:
         if _use_openai_generation(settings):
             stream_context = http.stream(
@@ -278,6 +287,9 @@ async def _stream_answer(
                     data_line = line.removeprefix("data:").strip()
                     if data_line == "[DONE]":
                         completed = True
+                        tail = flush_answer_text()
+                        if tail:
+                            yield _sse({"type": "token", "text": tail})
                         break
                     try:
                         chunk = json.loads(data_line)
@@ -287,10 +299,14 @@ async def _stream_answer(
                     delta = choices[0].get("delta") if choices else {}
                     text = (delta or {}).get("content", "")
                     if text:
-                        full_answer += text
-                        yield _sse({"type": "token", "text": text})
+                        cleaned = take_answer_text(text)
+                        if cleaned:
+                            yield _sse({"type": "token", "text": cleaned})
                     if choices and choices[0].get("finish_reason"):
                         completed = True
+                        tail = flush_answer_text()
+                        if tail:
+                            yield _sse({"type": "token", "text": tail})
                         break
                     continue
                 try:
@@ -302,11 +318,18 @@ async def _stream_answer(
                 message = chunk.get("message") or {}
                 text = message.get("content", "")
                 if text:
-                    full_answer += text
-                    yield _sse({"type": "token", "text": text})
+                    cleaned = take_answer_text(text)
+                    if cleaned:
+                        yield _sse({"type": "token", "text": cleaned})
                 if chunk.get("done"):
                     completed = True
+                    tail = flush_answer_text()
+                    if tail:
+                        yield _sse({"type": "token", "text": tail})
                     break
+        tail = flush_answer_text()
+        if tail:
+            yield _sse({"type": "token", "text": tail})
         if session_id and memory_collection is not None and completed:
             try:
                 await append_turn(
@@ -323,6 +346,9 @@ async def _stream_answer(
             {"type": "error", "reason": f"generation_failed:{type(exc).__name__}"},
         )
     finally:
+        tail = flush_answer_text()
+        if tail:
+            yield _sse({"type": "token", "text": tail})
         elapsed_ms = int((time.perf_counter() - started) * 1000)
         logger.info("stream completed in %d ms (sources=%d)", elapsed_ms, len(chunks))
         yield _sse({"type": "done"})
@@ -383,18 +409,18 @@ def _build_prompt(question: str, chunks) -> str:
     A small duplication is preferable to leaking generator concerns
     into the synchronous code path."""
     context_blocks = "\n\n".join(
-        f"[{i + 1}] (source: {c.source})\n"
-        f"title: {getattr(c, 'title', '') or c.source}\n"
+        f"[{i + 1}] (source: {cited_source(c)})\n"
+        f"title: {present_public_text(getattr(c, 'title', '') or cited_source(c))}\n"
         f"type: {getattr(c, 'doc_type', '')}\n"
         f"section: {getattr(c, 'heading', '')}\n"
         f"excerpt: {_context_excerpt(c.text, question)}"
         for i, c in enumerate(chunks)
     )
-    directive = runtime_disclosure_directive(question, chunks)
+    notes = prompt_question_notes(question, chunks)
     return (
         f"{SOURCE_USE_RULES}"
         f"Context:\n{context_blocks}\n\n"
-        f"{directive}\n\n"
+        f"{notes}\n\n"
         f"Question: {question}"
     )
 

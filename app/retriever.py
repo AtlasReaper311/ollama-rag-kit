@@ -172,6 +172,7 @@ WEIRDEST_NOTE = (
     "Pick one real published project named in the numbered blocks. "
     "Open with that project, in your own voice, and say why it is strange. "
     "It is your pick. Do not invent a project the blocks do not name. "
+    "Do not describe the notes, and do not quote an earlier reply. "
     "If the blocks name no published project, say so in your own voice."
 )
 
@@ -671,11 +672,15 @@ _META_OPENERS = (
     "the retrieved notes do not",
     "the retrieved notes don't",
     "there is no ranked weirdest",
+    "the notes do name",
+    "the notes name",
+    "previous assistant answer",
 )
 _META_SENTENCE_RE = re.compile(
     r"(?is)\b(?:the notes say|the docs tell me|the retrieved context does not|"
     r"the retrieved notes do not|the retrieved notes don't|"
-    r"there is no ranked weirdest(?: page)?)\b"
+    r"there is no ranked weirdest(?: page)?|"
+    r"the notes do name|the notes name|previous assistant answer)\b"
     r"[^.!?\n]*[.!?]+\s*"
 )
 

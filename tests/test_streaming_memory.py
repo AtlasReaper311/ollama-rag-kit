@@ -203,9 +203,10 @@ async def test_streaming_injects_history_into_chat_payload_and_writes_completed_
 
     messages = http.payload["json"]["messages"]
     assert messages[1]["role"] == "system"
-    assert "Reference-only previous assistant answers" in messages[1]["content"]
+    assert "Reference-only earlier replies" in messages[1]["content"]
     assert "What is the second component?" not in messages[1]["content"]
-    assert "Previous assistant answer: Second: ChromaDB." in messages[1]["content"]
+    assert "Second: ChromaDB." in messages[1]["content"]
+    assert "Previous assistant answer" not in messages[1]["content"]
     assert messages[-1]["role"] == "user"
     assert "Question: What does it do?" in messages[-1]["content"]
     assert "What is the second component?" not in messages[-1]["content"]
@@ -375,8 +376,9 @@ async def test_streaming_injects_history_for_prompt_but_not_specific_retrieval(m
     messages = http.payload["json"]["messages"]
     assert messages[0]["role"] == "system"
     assert messages[1]["role"] == "system"
-    assert "Reference-only previous assistant answers" in messages[1]["content"]
+    assert "Reference-only earlier replies" in messages[1]["content"]
     assert "First: Ollama. Second: ChromaDB." in messages[1]["content"]
+    assert "Previous assistant answer" not in messages[1]["content"]
     assert "Use only First and Second labels." not in messages[1]["content"]
     assert messages[2]["role"] == "user"
     assert "Question: How does the CI/CD pipeline work?" in messages[2]["content"]

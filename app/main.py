@@ -29,6 +29,7 @@ from app.retriever import (
     CorpusUnreachable,
     generate_answer,
     public_boundary_refusal,
+    public_source_event,
     retrieve,
 )
 from app.auth import AtlasSecretMiddleware, load_required_secret
@@ -294,6 +295,29 @@ async def health():
     return status
 
 
+def _source_out(chunk, question: str) -> SourceOut:
+    """Provenance for one context block, with public citation cleanup applied."""
+    presented = public_source_event(chunk, question, preview_limit=200)
+    if presented["repo"] and presented["path"]:
+        source = f"{presented['repo']}/{presented['path']}"
+    else:
+        source = presented["id"].split("#", 1)[0] or chunk.source
+    return SourceOut(
+        source=source,
+        chunk_index=chunk.chunk_index,
+        score=chunk.score,
+        preview=presented["preview"],
+        id=presented["id"],
+        title=presented["title"],
+        url=presented["url"],
+        doc_type=presented["doc_type"],
+        heading=presented["heading"],
+        source_class=presented["source_class"],
+        source_scope=presented["source_scope"],
+        source_lifecycle=presented["source_lifecycle"],
+    )
+
+
 @app.post("/ask", response_model=AskResponse)
 async def ask(body: AskRequest) -> AskResponse:
     """Answer a question from the indexed documents, with citations."""
@@ -335,23 +359,7 @@ async def ask(body: AskRequest) -> AskResponse:
 
     return AskResponse(
         answer=answer,
-        sources=[
-            SourceOut(
-                source=chunk.source,
-                chunk_index=chunk.chunk_index,
-                score=chunk.score,
-                preview=chunk.text[:200],
-                id=chunk.id,
-                title=chunk.title,
-                url=chunk.url,
-                doc_type=chunk.doc_type,
-                heading=chunk.heading,
-                source_class=chunk.source_class,
-                source_scope=chunk.source_scope,
-                source_lifecycle=chunk.source_lifecycle,
-            )
-            for chunk in chunks
-        ],
+        sources=[_source_out(chunk, body.question) for chunk in chunks],
         model=_active_generation_model(settings),
         prompt_tokens=token_meta["prompt_tokens"],
         completion_tokens=token_meta["completion_tokens"],

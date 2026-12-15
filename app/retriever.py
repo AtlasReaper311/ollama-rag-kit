@@ -144,6 +144,63 @@ RUNTIME_DISCLOSURE_RULE = (
     "states it."
 )
 
+# A short follow-up such as "how does it work" was leaving the previous
+# subject and answering how Ramone is wired. The previous subject stays
+# the subject. The numbered notes still have to support the answer.
+FOLLOW_UP_RULE = (
+    "A short follow-up stays on the previous subject. "
+    "When the user asks how it works, or asks 'how does it work', "
+    "answer about that previous subject. Do not switch a short "
+    "follow-up to how Ramone is wired. "
+)
+
+FOLLOW_UP_NOTE = (
+    "Follow-up note: this is a short follow-up. Stay on the previous "
+    "subject from the conversation. Do not switch to how Ramone is "
+    "wired. Answer from the numbered notes about that previous subject."
+)
+
+# The lab and the full page both offer this question. There is no ranked
+# weirdest page, so the reply is one pick from the notes in front of him.
+WEIRDEST_NOTE = (
+    "Weirdest note: there is no ranked weirdest page. Name one real "
+    "published project that is written in the numbered notes. Say why it "
+    "is weird, different, or strange. Say this is Ramone's pick, not a "
+    "ranking. Choose only from the notes in front of you. Do not invent "
+    "a project that is not in the notes. If the notes name no published "
+    "project, say so."
+)
+
+_SHORT_FOLLOW_UPS = frozenset(
+    {
+        "how does it work",
+        "how does that work",
+        "how does this work",
+        "how do they work",
+        "how do those work",
+        "and how does it work",
+        "and how does that work",
+        "and how does this work",
+        "and how do they work",
+        "and how do those work",
+    }
+)
+_WEIRDEST_RE = re.compile(
+    r"(?i)\bwhat(?:['’]s| is) the weirdest thing in your docs\b"
+)
+_EMPHASIS_RE = re.compile(r"\*\*|__")
+_OTHER_ADR_RE = re.compile(r"ADR-(?!0013)\d{4}", re.IGNORECASE)
+_ADR_0013_RE = re.compile(r"ADR-0013", re.IGNORECASE)
+_BAD_ADR_RE = re.compile(
+    r"(?i)(?P<prefix>[A-Za-z0-9_.-]+/)?"
+    r"docs/acrs"
+    r"(?P<tail>(?:/[^/\s)\]\"'#]+)*)"
+)
+CANONICAL_ADR_0013_PATH = (
+    "docs/adrs/ADR-0013-estate-wide-evidence-lifecycle.md"
+)
+CANONICAL_ADR_0013_SOURCE = f"atlas-infra/{CANONICAL_ADR_0013_PATH}"
+
 SOURCE_USE_RULES = (
     "Source-use rules:\n"
     "- Use only facts stated in the numbered blocks.\n"
@@ -185,6 +242,7 @@ SYSTEM_PROMPT = (
     "message explicitly asks for them. Earlier turns are for resolving "
     "references only, such as pronouns or 'your previous answer,' never "
     "for carrying forward how a past answer was structured. "
+    + FOLLOW_UP_RULE
     + GROUNDING_RULES
 )
 
@@ -484,6 +542,9 @@ def runtime_disclosure_directive(question: str, chunks) -> str:
             ]
             seen: set[tuple[int, str, str, str]] = set()
             for index, source, label, spec in facts:
+                source = correct_adr_citation(source)
+                label = strip_emphasis_marks(label)
+                spec = strip_emphasis_marks(spec)
                 item = (index, source, label, spec)
                 if item in seen:
                     continue
@@ -512,6 +573,223 @@ def runtime_disclosure_directive(question: str, chunks) -> str:
     )
 
 
+def _opening_question(question: str) -> str:
+    """First line of a question, with spacing collapsed and a trailing ? removed."""
+    text = (question or "").strip()
+    if not text:
+        return ""
+    line = " ".join(text.splitlines()[0].split())
+    if line.endswith("?"):
+        line = line[:-1].rstrip()
+    return line.casefold()
+
+
+def is_short_follow_up(question: str) -> bool:
+    """True when a short question still refers to the previous subject.
+
+    The check is an exact first-line match. A regular expression here was
+    polynomial on a long run of blank lines.
+    """
+    return _opening_question(question) in _SHORT_FOLLOW_UPS
+
+
+def asks_for_weirdest_thing(question: str) -> bool:
+    """True for the lab and full-page weirdest-thing preset."""
+    return _WEIRDEST_RE.search(question or "") is not None
+
+
+def follow_up_note(question: str) -> str:
+    """Turn note that keeps a short follow-up on the previous subject."""
+    if not is_short_follow_up(question):
+        return ""
+    return FOLLOW_UP_NOTE
+
+
+def weirdest_note(question: str) -> str:
+    """Turn note for the weirdest-thing question.
+
+    The note names no project. The project has to be one the retrieved
+    notes already name.
+    """
+    if not asks_for_weirdest_thing(question):
+        return ""
+    return WEIRDEST_NOTE
+
+
+def prompt_question_notes(question: str, chunks) -> str:
+    """Runtime, follow-up, and weirdest notes for one user question."""
+    notes = [
+        runtime_disclosure_directive(question, chunks),
+        follow_up_note(question),
+        weirdest_note(question),
+    ]
+    return "\n\n".join(note for note in notes if note)
+
+
+def strip_emphasis_marks(text: str) -> str:
+    """Remove markdown emphasis markers from public answer text."""
+    if not text:
+        return text
+    return _EMPHASIS_RE.sub("", text)
+
+
+def correct_adr_citation(text: str, *, as_path: bool = False) -> str:
+    """Replace a docs/acrs citation with the published ADR path.
+
+    ADR-0013 lives at atlas-infra/docs/adrs/ADR-0013-estate-wide-evidence-lifecycle.md.
+    A different ADR id keeps its own filename and only the directory
+    spelling is corrected.
+    """
+    if not text or "docs/acrs" not in text.lower():
+        return text
+
+    def repl(match: re.Match[str]) -> str:
+        tail = match.group("tail") or ""
+        prefix = match.group("prefix") or ""
+        if _OTHER_ADR_RE.search(tail) and not _ADR_0013_RE.search(tail):
+            if as_path:
+                return f"docs/adrs{tail}"
+            return f"{prefix}docs/adrs{tail}"
+        if as_path:
+            return CANONICAL_ADR_0013_PATH
+        return CANONICAL_ADR_0013_SOURCE
+
+    return _BAD_ADR_RE.sub(repl, text)
+
+
+def present_public_text(text: str) -> str:
+    """Public answer text without emphasis marks or the bad ADR path."""
+    return strip_emphasis_marks(correct_adr_citation(text or ""))
+
+
+def align_public_source(
+    repo: str,
+    path: str,
+    source: str,
+    title: str,
+    chunk_id: str,
+) -> tuple[str, str, str, str, str]:
+    """Correct one source card's identity fields."""
+    path = correct_adr_citation(path, as_path=True)
+    source = correct_adr_citation(source)
+    title = present_public_text(title)
+    chunk_id = correct_adr_citation(chunk_id)
+    if path == CANONICAL_ADR_0013_PATH:
+        repo = "atlas-infra"
+        source = CANONICAL_ADR_0013_SOURCE
+        if (
+            not title
+            or "docs/acrs" in title.lower()
+            or title.endswith(CANONICAL_ADR_0013_PATH)
+        ):
+            title = CANONICAL_ADR_0013_SOURCE
+    return repo, path, source, title, chunk_id
+
+
+def public_source_event(chunk, question: str = "", preview_limit: int = 180) -> dict:
+    """Source payload rendered by the lab and the full-page cards."""
+    source = str(getattr(chunk, "source", "") or "")
+    repo = str(getattr(chunk, "repo", "") or "")
+    path = str(getattr(chunk, "path", "") or "")
+    title = str(getattr(chunk, "title", "") or "") or source
+    try:
+        chunk_index = int(getattr(chunk, "chunk_index", 0))
+    except (TypeError, ValueError):
+        chunk_index = 0
+    chunk_id = str(getattr(chunk, "id", "") or "") or f"{source}#{chunk_index}"
+    repo, path, source, title, chunk_id = align_public_source(
+        repo, path, source, title, chunk_id
+    )
+    preview = present_public_text(
+        _context_excerpt(
+            str(getattr(chunk, "text", "") or ""),
+            question,
+            limit=preview_limit,
+        )
+    )
+    return {
+        "id": chunk_id,
+        "title": title,
+        "url": str(getattr(chunk, "url", "") or ""),
+        "repo": repo,
+        "path": path,
+        "doc_type": str(getattr(chunk, "doc_type", "") or ""),
+        "heading": str(getattr(chunk, "heading", "") or ""),
+        "source_class": str(getattr(chunk, "source_class", "") or ""),
+        "source_scope": str(getattr(chunk, "source_scope", "") or ""),
+        "source_lifecycle": str(getattr(chunk, "source_lifecycle", "") or ""),
+        "preview": preview,
+    }
+
+
+def cited_source(chunk) -> str:
+    """Source path written into a numbered context block."""
+    return correct_adr_citation(str(getattr(chunk, "source", "") or ""))
+
+
+class PublicAnswerFilter:
+    """Strip emphasis and the bad ADR citation from a token stream.
+
+    Bold markers and a docs/acrs path can arrive split across tokens.
+    An incomplete tail is held until the next token or finish().
+    """
+
+    def __init__(self) -> None:
+        self._citation = ""
+        self._mark = ""
+
+    def push(self, text: str) -> str:
+        combined = self._citation + self._mark + (text or "")
+        self._citation = ""
+        self._mark = ""
+        combined, self._mark = _split_odd_emphasis(combined)
+        combined, held = _citation_hold(combined)
+        self._citation = held
+        return present_public_text(combined)
+
+    def finish(self) -> str:
+        tail = self._citation + self._mark
+        self._citation = ""
+        self._mark = ""
+        return present_public_text(tail)
+
+
+def _split_odd_emphasis(text: str) -> tuple[str, str]:
+    index = len(text)
+    while index and text[index - 1] in "*_":
+        index -= 1
+    marks = text[index:]
+    if len(marks) % 2 == 1:
+        return text[: index + len(marks) - 1], marks[-1:]
+    return text, ""
+
+
+def _citation_hold(text: str) -> tuple[str, str]:
+    lower = text.lower()
+    position = lower.rfind("docs/a")
+    if position < 0:
+        return text, ""
+    tail = text[position:]
+    if any(character.isspace() for character in tail):
+        return text, ""
+    tail_lower = tail.lower()
+    bare = "docs/acrs"
+    filename = CANONICAL_ADR_0013_PATH.rsplit("/", 1)[-1]
+    root = f"{bare}/{filename}".lower()
+    hold = (
+        tail_lower == bare
+        or bare.startswith(tail_lower)
+        or (
+            tail_lower.startswith(f"{bare}/")
+            and root.startswith(tail_lower)
+            and not tail_lower.endswith(".md")
+        )
+    )
+    if not hold:
+        return text, ""
+    return text[:position], tail
+
+
 def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
     """Assemble numbered context blocks and the question into one prompt.
 
@@ -520,19 +798,19 @@ def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
     by the caller.
     """
     blocks = [
-        f"[{i + 1}] (source: {chunk.source}, chunk {chunk.chunk_index})\n"
-        f"title: {chunk.title or chunk.source}\n"
+        f"[{i + 1}] (source: {cited_source(chunk)}, chunk {chunk.chunk_index})\n"
+        f"title: {present_public_text(chunk.title or cited_source(chunk))}\n"
         f"type: {chunk.doc_type}\n"
         f"section: {chunk.heading}\n"
         f"excerpt: {_context_excerpt(chunk.text, question)}"
         for i, chunk in enumerate(chunks)
     ]
     context = "\n\n---\n\n".join(blocks)
-    directive = runtime_disclosure_directive(question, chunks)
+    notes = prompt_question_notes(question, chunks)
     return (
         f"{SOURCE_USE_RULES}"
         f"Context:\n\n{context}\n\n"
-        f"{directive}\n\n"
+        f"{notes}\n\n"
         f"Question: {question}"
     )
 
@@ -540,6 +818,7 @@ def build_prompt(question: str, chunks: list[RetrievedChunk]) -> str:
 def _context_excerpt(text: str, question: str | None = None, limit: int = 1100) -> str:
     """Trim context blocks to the part most likely to answer."""
     cleaned = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    cleaned = present_public_text(cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     if len(cleaned) <= limit:
         return cleaned
@@ -604,7 +883,7 @@ async def generate_answer(
             "prompt_tokens": int(usage.get("prompt_tokens", 0)),
             "completion_tokens": int(usage.get("completion_tokens", 0)),
         }
-        return str(message.get("content") or "").strip(), meta
+        return present_public_text(str(message.get("content") or "").strip()), meta
 
     response = await client.post(
         f"{settings.ollama_host}/api/chat",
@@ -627,4 +906,4 @@ async def generate_answer(
         "prompt_tokens": int(data.get("prompt_eval_count", 0)),
         "completion_tokens": int(data.get("eval_count", 0)),
     }
-    return data["message"]["content"], meta
+    return present_public_text(str(data["message"]["content"]).strip()), meta

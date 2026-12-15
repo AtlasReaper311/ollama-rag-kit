@@ -1,10 +1,11 @@
 """Public Ramone answer fixes shared by the lab and the full page.
 
 A short follow-up stays on the previous subject by searching that
-subject, not the bare question. The weirdest-thing question is one
-pick from the retrieved blocks, opened in his own voice. Public answer
-text does not show raw emphasis marks, a recited prompt line, or the
-docs/acrs spelling of ADR-0013.
+subject, not the bare question. Every question, not only that follow-up
+or the weirdest-thing preset, is answered in his own voice. The
+weirdest-thing question is one pick from the retrieved blocks. Public
+answer text does not show raw emphasis marks, a recited prompt line, or
+the docs/acrs spelling of ADR-0013.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import pytest
 
 from app.memory import Turn
 from app.retriever import (
+    ANSWER_VOICE,
     CANONICAL_ADR_0013_PATH,
     CANONICAL_ADR_0013_SOURCE,
     FOLLOW_UP_NOTE,
@@ -38,6 +40,7 @@ BAD_ADR_PATH = "docs/acrs/ADR-0013-estate-wide-evidence-lifecycle.md"
 BAD_ADR_SOURCE = f"atlas-infra/{BAD_ADR_PATH}"
 BANNED_META = (
     "the notes say",
+    "the docs say",
     "the docs tell me",
     "the retrieved context does not",
     "the retrieved notes do not",
@@ -76,6 +79,8 @@ def test_short_follow_up_instruction_stays_on_the_previous_subject():
     for prompt in (SYSTEM_PROMPT, STREAM_SYSTEM_PROMPT):
         assert FOLLOW_UP_RULE in prompt
         assert "previous subject" in prompt
+        assert "every question" in prompt.casefold()
+        assert "friendly and direct" in prompt.casefold()
         assert "warm" in prompt.casefold()
         assert "playful" in prompt.casefold()
         assert "blackbox" not in prompt.lower()
@@ -97,6 +102,7 @@ def test_how_does_it_work_prompt_keeps_the_previous_subject():
 
     for text in (prompt, streamed):
         assert FOLLOW_UP_NOTE in text
+        assert ANSWER_VOICE in text
         assert "previous subject" in text
         assert "Blackbox replays recorded public incidents." in text
         question_line = text.split("Question:", 1)[1]
@@ -150,8 +156,10 @@ def test_weirdest_pick_opens_with_the_project_not_a_preamble():
     streamed = _build_prompt(question, chunks)
 
     assert "Open with that project" in note
-    assert "why it is strange" in note
-    assert "your pick" in note
+    assert "why it is strange or different" in note
+    assert "your pick in the moment" in note
+    assert "Do not rank the projects" in note
+    assert "do not write a policy" in note
     assert "Do not invent a project the blocks do not name." in note
     assert "Do not describe the notes" in note
     assert "do not quote an earlier reply" in note
@@ -161,6 +169,7 @@ def test_weirdest_pick_opens_with_the_project_not_a_preamble():
         _assert_no_meta_lines(text)
     for text in (prompt, streamed):
         assert note in text
+        assert ANSWER_VOICE in text
         assert published in text
         assert "Invented Observatory" not in text
         assert FOLLOW_UP_NOTE not in text
@@ -178,17 +187,24 @@ def test_short_follow_up_is_an_exact_opening_line():
 
 
 def test_unrelated_question_does_not_ask_for_a_weirdest_pick():
-    prompt = build_prompt(
-        "What does atlas-corpus do?",
-        [_chunk("atlas-corpus is the public estate search service.", "atlas-corpus/README.md")],
-    )
-    assert "Weirdest note:" not in prompt
-    assert "Follow-up note:" not in prompt
+    chunks = [_chunk("atlas-corpus is the public estate search service.", "atlas-corpus/README.md")]
+    prompt = build_prompt("What does atlas-corpus do?", chunks)
+    streamed = _build_prompt("What does atlas-corpus do?", chunks)
+    for text in (prompt, streamed):
+        assert ANSWER_VOICE in text
+        assert "cite the blocks you used" in text
+        assert "public facts" in text
+        assert "Weirdest note:" not in text
+        assert "Follow-up note:" not in text
+        assert "Open with that project" not in text
+        assert FOLLOW_UP_NOTE not in text
+        _assert_no_meta_lines(text)
 
 
 def test_recited_prompt_lines_are_stripped_from_the_answer():
     spoken = (
         "The notes say there is nothing ranked. "
+        "The docs say the project is odd. "
         "The docs tell me to look elsewhere. "
         "The retrieved context does not include a pick. "
         "There is no ranked weirdest page. "
@@ -202,6 +218,12 @@ def test_recited_prompt_lines_are_stripped_from_the_answer():
     assert answer_filter.push("The notes say ") == ""
     assert answer_filter.push("hello. Blackbox is the strange one.") == (
         "Blackbox is the strange one."
+    )
+
+    docs = PublicAnswerFilter()
+    assert docs.push("The docs say ") == ""
+    assert docs.push("look elsewhere. The corpus searches the estate.") == (
+        "The corpus searches the estate."
     )
     assert answer_filter.finish() == ""
 

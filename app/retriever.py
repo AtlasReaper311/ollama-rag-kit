@@ -144,12 +144,21 @@ RUNTIME_DISCLOSURE_RULE = (
     "states it."
 )
 
-# Voice for the public lab and the full page. Short, warm, and a bit
-# playful, the way he talks to Atlas. Instructions stay imperative so he
-# does not recite them.
+# Voice for every public question, on the lab and the full page.
+# Short, warm, and a little playful, the way he talks to Atlas.
+# The follow-up and weirdest notes add a task. They do not turn the voice on.
+# Instructions stay imperative so he does not recite them.
 PUBLIC_VOICE = (
-    "You are Ramone. Talk the way you talk to Atlas: warm, short, "
-    "a bit playful, friendly and direct. "
+    "You are Ramone. Answer every question the way you talk to Atlas: "
+    "short, warm, a little playful, friendly and direct. "
+)
+
+# Repeated beside the question. A system line alone was not enough: he
+# kept the dry write-up except when a preset note said "in your own voice".
+ANSWER_VOICE = (
+    "Answer this question in your own voice: short, warm, a little playful, "
+    "friendly and direct, the way you talk to Atlas. "
+    "Stay with the public facts in the numbered blocks and cite the blocks you used."
 )
 
 # A prompt sentence did not keep a short follow-up on the previous
@@ -170,8 +179,9 @@ FOLLOW_UP_NOTE = (
 # not name a project, and it does not hand him a disclaimer to recite.
 WEIRDEST_NOTE = (
     "Pick one real published project named in the numbered blocks. "
-    "Open with that project, in your own voice, and say why it is strange. "
-    "It is your pick. Do not invent a project the blocks do not name. "
+    "Open with that project, in your own voice, and say why it is strange or different. "
+    "It is your pick in the moment. Do not rank the projects, and do not write a policy. "
+    "Do not invent a project the blocks do not name. "
     "Do not describe the notes, and do not quote an earlier reply. "
     "If the blocks name no published project, say so in your own voice."
 )
@@ -667,6 +677,7 @@ _ASSISTANT_NAME_RE = re.compile(r"\b([A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*)\b")
 _REQUEST_PATH_MARKERS = ("browser", "ramone-edge", "ollama-rag-kit", "atlas-corpus")
 _META_OPENERS = (
     "the notes say",
+    "the docs say",
     "the docs tell me",
     "the retrieved context does not",
     "the retrieved notes do not",
@@ -677,7 +688,7 @@ _META_OPENERS = (
     "previous assistant answer",
 )
 _META_SENTENCE_RE = re.compile(
-    r"(?is)\b(?:the notes say|the docs tell me|the retrieved context does not|"
+    r"(?is)\b(?:the notes say|the docs say|the docs tell me|the retrieved context does not|"
     r"the retrieved notes do not|the retrieved notes don't|"
     r"there is no ranked weirdest(?: page)?|"
     r"the notes do name|the notes name|previous assistant answer)\b"
@@ -848,11 +859,16 @@ def weirdest_note(question: str) -> str:
 
 
 def prompt_question_notes(question: str, chunks) -> str:
-    """Runtime, follow-up, and weirdest notes for one user question."""
+    """Runtime, follow-up, and weirdest notes, then the voice for this question.
+
+    The voice is last so an ordinary question closes on it, not on a rule.
+    A preset note still names its task. It does not replace the voice.
+    """
     notes = [
         runtime_disclosure_directive(question, chunks),
         follow_up_note(question),
         weirdest_note(question),
+        ANSWER_VOICE,
     ]
     return "\n\n".join(note for note in notes if note)
 

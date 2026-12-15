@@ -66,7 +66,7 @@ def test_fixture_facts_are_copied_from_the_profile_note():
 
 def test_prompts_use_the_short_line_only_when_notes_lack_the_answer():
     assert SHORT_RUNTIME_LINE in RUNTIME_DISCLOSURE_RULE
-    assert "only for when the retrieved notes do not contain the answer" in RUNTIME_DISCLOSURE_RULE
+    assert "only the fallback when the numbered blocks do not cover the question" in RUNTIME_DISCLOSURE_RULE
     assert "Do not invent specifications" in RUNTIME_DISCLOSURE_RULE
     assert "do not volunteer hardware" in RUNTIME_DISCLOSURE_RULE
     for prompt in (RUNTIME_DISCLOSURE_RULE, STREAM_SYSTEM_PROMPT):
@@ -117,7 +117,7 @@ def test_question_that_does_not_ask_for_hardware_keeps_the_short_line():
     prompt = build_prompt(case["question"], chunks)
 
     assert SHORT_RUNTIME_LINE in directive
-    assert "only for when the retrieved notes do not contain the answer" in directive
+    assert "only the fallback when the numbered blocks do not cover the question" in directive
     assert "Do not volunteer hardware" in directive
     assert "Answer from the hardware facts" not in directive
     for fact in payload["required_profile_facts"]:
@@ -153,8 +153,8 @@ def test_notes_that_answer_are_not_replaced_by_the_short_line():
 
     assert case["note"] in prompt
     assert case["note_source"] in prompt
-    assert "If the retrieved notes contain the answer, answer from them" in directive
-    assert "only for when the retrieved notes do not contain the answer" in directive
+    assert "If the numbered blocks cover the question, answer from them" in directive
+    assert "only the fallback when the numbered blocks do not cover the question" in directive
     assert "Answer from the hardware facts" not in directive
     for fact in payload["required_profile_facts"]:
         assert fact not in prompt
@@ -217,7 +217,7 @@ async def test_stream_prompt_carries_profile_hardware_for_a_machine_question(mon
     messages = http.payload["json"]["messages"]
     system = messages[0]["content"]
     user = messages[-1]["content"]
-    assert "only for when the retrieved notes do not contain the answer" in system
+    assert "only the fallback when the numbered blocks do not cover the question" in system
     assert "Answer from the hardware facts" in user
     assert payload["profile_source"] in user
     assert "docs/acrs" not in user

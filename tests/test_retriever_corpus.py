@@ -396,5 +396,37 @@ def test_generate_answer_openai_provider_targets_shared_llama_endpoint():
     assert captured["headers"]["content-type"] == "application/json"
     assert captured["body"]["model"] == "qwen3.5-mtp"
     assert captured["body"]["stream"] is False
+    assert captured["body"]["chat_template_kwargs"] == {"enable_thinking": False}
     assert answer == "It uses the shared endpoint. [1]"
     assert meta == {"prompt_tokens": 12, "completion_tokens": 7}
+
+
+def test_openai_provider_honours_llm_think_and_strips_a_reasoning_block():
+    captured = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "<think>working it out</think>It uses the shared endpoint. [1]"}}]},
+        )
+
+    async def scenario():
+        async with client_with(handler) as client:
+            return await generate_answer(
+                client,
+                Settings(llm_provider="openai", llm_think=True),
+                "what serves it?",
+                [RetrievedChunk(text="shared endpoint", source="doc.md", chunk_index=0, score=0.9)],
+            )
+
+    answer, _ = run(scenario())
+    assert captured["body"]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert answer == "It uses the shared endpoint. [1]"
+
+
+def test_strip_think_blocks_handles_an_unterminated_block():
+    from app.retriever import strip_think_blocks
+
+    assert strip_think_blocks("<think>cut off by the token limit") == ""
+    assert strip_think_blocks("Answer. <think>a</think> More.") == "Answer.  More."

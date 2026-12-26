@@ -259,6 +259,7 @@ async def test_streaming_openai_provider_targets_shared_llama_endpoint(monkeypat
     assert http.payload["url"] == "http://172.23.16.1:8095/v1/chat/completions"
     assert http.payload["json"]["model"] == "qwen3.5-mtp"
     assert http.payload["json"]["stream"] is True
+    assert http.payload["json"]["chat_template_kwargs"] == {"enable_thinking": False}
     assert http.headers == {"content-type": "application/json"}
     assert [event["type"] for event in events] == ["sources", "token", "token", "done"]
     assert "".join(event.get("text", "") for event in events) == "Shared model."

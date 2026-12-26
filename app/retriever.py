@@ -1105,6 +1105,14 @@ def _drop_unfinished_meta(text: str) -> str:
     return cleaned
 
 
+_THINK_BLOCK = re.compile(r"<think>.*?(?:</think>|\Z)", re.DOTALL | re.IGNORECASE)
+
+
+def strip_think_blocks(text: str) -> str:
+    """Drop a model's reasoning block, including one cut off by the token limit."""
+    return _THINK_BLOCK.sub("", text or "").strip()
+
+
 def present_public_text(text: str) -> str:
     """Public answer text without raw markdown, the bad ADR path, or a recited prompt line."""
     return strip_meta_lines(
@@ -1326,6 +1334,10 @@ async def generate_answer(
                 "messages": messages,
                 "temperature": settings.temperature,
                 "max_tokens": settings.openai_max_tokens,
+                # llama-server's switch for thinking on qwen3.x. Without it the
+                # OpenAI path ignores llm_think and spends the token budget on a
+                # reasoning block.
+                "chat_template_kwargs": {"enable_thinking": settings.llm_think},
             },
             timeout=settings.generate_timeout_seconds,
         )
@@ -1338,7 +1350,7 @@ async def generate_answer(
             "prompt_tokens": int(usage.get("prompt_tokens", 0)),
             "completion_tokens": int(usage.get("completion_tokens", 0)),
         }
-        return present_public_text(str(message.get("content") or "").strip()), meta
+        return present_public_text(strip_think_blocks(str(message.get("content") or ""))), meta
 
     response = await client.post(
         f"{settings.ollama_host}/api/chat",

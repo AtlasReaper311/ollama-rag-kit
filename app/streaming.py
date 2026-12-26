@@ -288,6 +288,7 @@ async def _stream_answer(
             "stream": True,
             "temperature": settings.temperature,
             "max_tokens": settings.openai_max_tokens,
+            "chat_template_kwargs": {"enable_thinking": settings.llm_think},
         }
 
     started = time.perf_counter()
